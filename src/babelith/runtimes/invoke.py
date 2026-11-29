@@ -54,6 +54,7 @@ class RuntimeResult:
 
 def build_runtime_env(workspace: Path, base_env: Mapping[str, str]) -> dict[str, str]:
     env = dict(base_env)
+    env.pop("VIRTUAL_ENV", None)  # the core's venv must never leak into a runtime's
     env.update(
         {
             "HF_HOME": str(workspace / "models" / "hf"),

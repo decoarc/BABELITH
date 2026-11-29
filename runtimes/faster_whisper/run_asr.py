@@ -22,9 +22,28 @@ import _cuda_dlls  # noqa: E402
 
 _cuda_dlls.register()
 
+import wave  # noqa: E402
+
+import numpy as np  # noqa: E402
 from faster_whisper import BatchedInferencePipeline, WhisperModel  # noqa: E402
 from faster_whisper import __version__ as fw_version  # noqa: E402
-from faster_whisper.audio import decode_audio  # noqa: E402
+
+
+def read_pcm16_wav(path: str) -> "np.ndarray":
+    """The core always hands over 16 kHz mono PCM16 WAV; read it without PyAV.
+
+    (faster-whisper 1.2.1's decode_audio passes ``metadata_errors`` to PyAV, which recent
+    PyAV versions reject.)
+    """
+    with wave.open(path, "rb") as w:
+        if (w.getframerate(), w.getnchannels(), w.getsampwidth()) != (16000, 1, 2):
+            raise ValueError(
+                f"esperado WAV 16 kHz mono PCM16, recebido "
+                f"{w.getframerate()} Hz, {w.getnchannels()} canais, {8 * w.getsampwidth()} bits"
+            )
+        data = w.readframes(w.getnframes())
+    return np.frombuffer(data, dtype="<i2").astype(np.float32) / 32768.0
+
 
 req = rt_common.read_request(req_path)
 params: dict[str, Any] = dict(req.get("params") or {})
@@ -38,7 +57,7 @@ with rt_common.Stopwatch() as load_sw:
     model = WhisperModel(req["model_path"], device=device, compute_type=compute_type)
     pipeline = BatchedInferencePipeline(model=model) if batched else None
 
-audio = decode_audio(req["audio_path"], sampling_rate=16000)
+audio = read_pcm16_wav(req["audio_path"])
 duration_ms = round(len(audio) / 16000 * 1000)
 
 segments_out: list[dict[str, Any]] = []

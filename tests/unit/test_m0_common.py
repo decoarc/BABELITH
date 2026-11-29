@@ -68,3 +68,13 @@ def test_run_stage_vram_not_released(ctx: "M0Context"):
 def test_corpus_hash_is_cached(ctx: "M0Context"):
     h = ctx.corpus_hash()
     assert len(h) == 64 and (ctx.workspace / "corpus" / "hashes.json").exists()
+
+
+def test_run_stage_engine_id_with_colon_is_safe_dir(ctx: "M0Context"):
+    sample = ctx.corpus.samples[0]
+    _, rec = run_stage(
+        ctx, "asr", "fake", "ok.py", {"x": 1}, sample, "faster_whisper:large-v3", "rev", {},
+        run_id="r1", duration_s=10.0,
+    )  # fmt: skip
+    assert rec.engine_id == "faster_whisper:large-v3"
+    assert (ctx.out_dir("r1") / "asr_faster_whisper_large-v3" / "out.json").exists()

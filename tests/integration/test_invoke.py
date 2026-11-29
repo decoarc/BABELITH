@@ -86,3 +86,8 @@ def test_runtime_env_is_offline(tmp_path: Path):
     assert env["HF_HUB_OFFLINE"] == "1" and env["TRANSFORMERS_OFFLINE"] == "1"
     assert env["HF_HOME"] == str(tmp_path / "models" / "hf")
     assert env["PYTHONUTF8"] == "1" and env["PYTHONIOENCODING"] == "utf-8"
+
+
+def test_runtime_env_drops_parent_virtualenv(tmp_path: Path):
+    env = build_runtime_env(tmp_path, {"VIRTUAL_ENV": "C:/x/.venv", "PATH": "p"})
+    assert "VIRTUAL_ENV" not in env and env["PATH"] == "p"

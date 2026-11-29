@@ -58,7 +58,8 @@ def main(argv: list[str] | None = None) -> str:
 
     model_dir = ctx.workspace / "models" / a.model
     rev = model_revision(model_dir)
-    language = a.language or sample.locale.split("-")[0]
+    auto = a.language == "auto"
+    language = None if auto else (a.language or sample.locale.split("-")[0])
     request = {
         "audio_path": str(audio),
         "model_path": str(model_dir),

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -99,7 +100,7 @@ def run_stage(
     vram_timeout_s: float = 30.0,
 ) -> tuple[dict[str, Any], RunRecord]:
     rid = run_id or new_run_id()
-    work_dir = ctx.out_dir(rid) / f"{stage}_{engine_id}"
+    work_dir = ctx.out_dir(rid) / re.sub(r"[^\w.-]+", "_", f"{stage}_{engine_id}")
     dur_s = duration_s if duration_s is not None else probe(sample.path).duration_ms / 1000
     errors: list[str] = []
     output: dict[str, Any] = {}
