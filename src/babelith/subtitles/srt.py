@@ -4,6 +4,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from babelith.asr.schema import ASRSegment
+
 
 @dataclass(frozen=True)
 class Cue:
@@ -40,3 +42,15 @@ def write_srt(cues: Sequence[Cue], path: Path) -> None:
     content = render_srt(cues)
     with path.open("w", encoding="utf-8", newline="\n") as f:
         f.write(content)
+
+
+def cues_from_segments(segments: Sequence[ASRSegment], offset_ms: int = 0) -> list[Cue]:
+    """One cue per non-empty ASR segment; zero-length segments get 1 ms (SRT needs end > start)."""
+    cues: list[Cue] = []
+    for s in segments:
+        text = s.text.strip()
+        if not text:
+            continue
+        start = s.start_ms + offset_ms
+        cues.append(Cue(start, max(s.end_ms + offset_ms, start + 1), text))
+    return cues

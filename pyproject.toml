@@ -50,9 +50,9 @@ extend-exclude = ["*.md"]
 select = ["E", "F", "W", "I", "B", "UP", "SIM"]
 
 [tool.pyright]
-include = ["src", "tests"]
+include = ["src", "tests", "scripts"]
 strict = ["src"]
 pythonVersion = "3.12"
 venvPath = "."
 venv = ".venv"
-extraPaths = ["src", "runtimes/_common", "tests/fixtures/runtimes/fake"]
+extraPaths = ["src", "scripts/m0", "runtimes/_common", "tests/fixtures/runtimes/fake"]

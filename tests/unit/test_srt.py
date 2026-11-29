@@ -38,3 +38,15 @@ def test_write_srt_utf8_without_bom_and_lf(tmp_path: Path):
 def test_write_srt_empty_file(tmp_path: Path):
     write_srt([], tmp_path / "e.srt")
     assert (tmp_path / "e.srt").read_bytes() == b""
+
+
+def test_cues_from_segments_skips_empty_and_fixes_zero_length():
+    from babelith.asr.schema import ASRSegment
+    from babelith.subtitles.srt import cues_from_segments
+
+    segs = [
+        ASRSegment(start_ms=0, end_ms=1000, text=" a "),
+        ASRSegment(start_ms=1000, end_ms=1000, text="b"),
+        ASRSegment(start_ms=2000, end_ms=3000, text="  "),
+    ]
+    assert cues_from_segments(segs, offset_ms=500) == [Cue(500, 1500, "a"), Cue(1500, 1501, "b")]

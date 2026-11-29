@@ -1,0 +1,15 @@
+[project]
+name = "babelith-rt-faster-whisper"
+version = "0.0.1"
+description = "BABELITH isolated runtime: faster-whisper (CTranslate2, CUDA 12 / cuDNN 9)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "faster-whisper>=1.1",
+    # Windows CUDA DLLs, per the faster-whisper README (cuBLAS for CUDA 12, cuDNN 9).
+    "nvidia-cublas-cu12",
+    "nvidia-cudnn-cu12>=9,<10",
+    "huggingface-hub",
+]
+
+[tool.uv]
+package = false
