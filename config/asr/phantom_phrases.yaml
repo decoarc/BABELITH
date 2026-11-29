@@ -1,0 +1,12 @@
+# Frases típicas de alucinação do Whisper em silêncio/música (spec §5.2).
+# Comparadas por substring após NFKC + minúsculas, pelo prefixo de idioma do locale.
+en:
+  - thanks for watching
+  - please subscribe
+pt:
+  - obrigado por assistir
+  - inscreva-se no canal
+zh:
+  - 请订阅
+  - 谢谢观看
+  - 字幕由
