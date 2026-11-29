@@ -55,3 +55,4 @@ strict = ["src"]
 pythonVersion = "3.12"
 venvPath = "."
 venv = ".venv"
+extraPaths = ["src", "runtimes/_common", "tests/fixtures/runtimes/fake"]

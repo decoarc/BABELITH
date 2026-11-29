@@ -11,6 +11,7 @@ from babelith.doctor.checks import (
     check_sync_folders,
 )
 from babelith.doctor.models import CheckResult, DoctorReport
+from babelith.doctor.runtime_check import check_runtime, discover_runtimes
 
 
 def run_doctor(workspace: Path, repo_root: Path, include_runtimes: bool) -> DoctorReport:
@@ -25,7 +26,12 @@ def run_doctor(workspace: Path, repo_root: Path, include_runtimes: bool) -> Doct
             dict(os.environ),
         ),
     ]
-    del include_runtimes  # runtime probes are wired in by Task 4
+    if include_runtimes:
+        runtimes_root = repo_root / "runtimes"
+        checks += [
+            check_runtime(name, runtimes_root, workspace)
+            for name in discover_runtimes(runtimes_root)
+        ]
     return DoctorReport(checks=checks)
 
 
