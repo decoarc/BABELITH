@@ -1,0 +1,17 @@
+id: digital-painting-en-zh-ptbr
+version: 1
+locale: pt-BR
+entries:
+  - source: gesture drawing
+    source_locale: en
+    preferred: desenho gestual
+    notes: estudo de movimento e ritmo
+  - source: value grouping
+    source_locale: en
+    preferred: agrupamento de valores tonais
+  - source: 明暗交界线
+    source_locale: zh-CN
+    preferred: limite entre luz e sombra
+  - source: 色温
+    source_locale: zh-CN
+    preferred: temperatura de cor
