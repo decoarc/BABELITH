@@ -1,0 +1,57 @@
+[project]
+name = "babelith"
+version = "0.0.1"
+description = "Dublagem e legendagem local de aulas (EN/ZH -> PT-BR)"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "pydantic>=2",
+    "typer",
+    "pyyaml",
+    "psutil",
+    "httpx",
+    "numpy",
+    "soundfile",
+    "jiwer",
+    "opencc-python-reimplemented",
+    "num2words",
+]
+
+[project.scripts]
+babelith = "babelith.cli:app"
+
+[dependency-groups]
+dev = ["pytest", "ruff", "pyright", "types-pyyaml", "types-psutil"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/babelith"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "gpu: requires an NVIDIA GPU",
+    "models: requires downloaded model weights",
+    "slow: long-running test",
+    "manual: requires human interaction",
+    "ffmpeg: requires ffmpeg/ffprobe on PATH",
+]
+addopts = "-m 'not gpu and not models and not manual' -rs"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM"]
+
+[tool.pyright]
+include = ["src", "tests"]
+strict = ["src"]
+pythonVersion = "3.12"
+venvPath = "."
+venv = ".venv"

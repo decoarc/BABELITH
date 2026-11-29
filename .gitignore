@@ -1,0 +1,12 @@
+.venv/
+runtimes/*/.venv/
+workspace/
+*.wav
+*.mkv
+*.mp4
+*.gguf
+*.safetensors
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+.superpowers/
