@@ -49,3 +49,25 @@ def test_glossary_rules(glossary: Glossary):
 def test_glossary_added(glossary: Glossary):
     v = check_preservation("Ajuste o tom.", "Ajuste o Desenho Gestual.", glossary)
     assert [x.code for x in v] == ["GLOSSARY_ADDED"]
+
+
+def test_translation_check_cross_lingual_glossary(glossary: Glossary):
+    from babelith.quality.checks import check_translation
+
+    ok = check_translation(
+        "注意色温和明暗交界线",
+        "Atenção à temperatura de cor e ao limite entre luz e sombra",
+        glossary,
+    )
+    assert ok == []
+    v = check_translation("注意色温", "Atenção ao tom", glossary)
+    assert [(x.code, x.detail) for x in v] == [("GLOSSARY_MISSING", "temperatura de cor")]
+
+
+def test_translation_check_numbers_digits_only():
+    from babelith.quality.checks import check_translation
+
+    assert [x.code for x in check_translation("用3层", "Use três camadas", None)] == [
+        "NUMBER_MISSING"
+    ]
+    assert check_translation("用3层", "Use 3 camadas", None) == []

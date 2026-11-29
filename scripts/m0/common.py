@@ -20,7 +20,7 @@ from babelith.bench.corpus import Corpus, CorpusSample, corpus_hash, load_corpus
 from babelith.bench.records import RunRecord, append_record, compute_rtf, new_run_id
 from babelith.bench.sampler import ResourceSampler, nvidia_smi_memory_used_mb, wait_for_vram_release
 from babelith.media.ffprobe import probe
-from babelith.runtimes.invoke import RuntimeInvocationError, run_runtime
+from babelith.runtimes.invoke import run_runtime
 from babelith.util.hashing import config_hash, sha256_file
 from babelith.util.paths import default_workspace
 
@@ -82,25 +82,29 @@ def _numeric_or_reason(
             reasons.setdefault(k, why)
 
 
-def run_stage(
+StageBody = Callable[[ResourceSampler], tuple[dict[str, Any], float]]
+
+
+def measure_stage(
     ctx: M0Context,
     stage: str,
-    runtime: str,
-    script: str,
-    request: Mapping[str, Any],
     sample: CorpusSample,
     engine_id: str,
     model_revision: str,
     config: Mapping[str, Any],
+    body: StageBody,
     *,
-    run_id: str | None = None,
+    run_id: str,
     duration_s: float | None = None,
-    timeout_s: float = 6 * 3600,
     vram_tolerance_mb: int = 300,
     vram_timeout_s: float = 30.0,
 ) -> tuple[dict[str, Any], RunRecord]:
-    rid = run_id or new_run_id()
-    work_dir = ctx.out_dir(rid) / re.sub(r"[^\w.-]+", "_", f"{stage}_{engine_id}")
+    """Run ``body`` under the resource sampler, then wait for VRAM release and build the record.
+
+    ``body`` receives the sampler (to ``attach_pid``) and returns ``(output, wall_s)``; it must
+    have stopped every GPU process it started before returning. Failures are recorded, then
+    re-raised; on success the record is returned unsaved.
+    """
     dur_s = duration_s if duration_s is not None else probe(sample.path).duration_ms / 1000
     errors: list[str] = []
     output: dict[str, Any] = {}
@@ -109,19 +113,8 @@ def run_stage(
 
     with ResourceSampler(gpu_query=ctx.gpu_query) as sampler:
         try:
-            result = run_runtime(
-                runtime,
-                script,
-                request,
-                work_dir,
-                ctx.workspace,
-                timeout_s,
-                ctx.runtimes_root,
-                launcher=ctx.launcher,
-                on_start=sampler.attach_pid,
-            )
-            output, wall_s = result.output, result.wall_s
-        except RuntimeInvocationError as e:
+            output, wall_s = body(sampler)
+        except Exception as e:  # noqa: BLE001 - recorded, then re-raised below
             failure = e
             errors.append(f"{type(e).__name__}: {str(e)[:2000]}")
 
@@ -140,14 +133,14 @@ def run_stage(
     cold_start_s = float(load_s) if isinstance(load_s, int | float) else None
     rtf = compute_rtf(wall_s, dur_s) if wall_s is not None else None
     reasons: dict[str, str] = {}
-    why = "runtime falhou" if failure else "não medido"
+    why = "estágio falhou" if failure else "não medido"
     _numeric_or_reason({"cold_start_s": cold_start_s, "wall_s": wall_s, "rtf": rtf}, reasons, why)
     _numeric_or_reason({"peak_vram_mb": res.peak_vram_mb}, reasons, "nvidia-smi indisponível")
     _numeric_or_reason({"peak_ram_mb": res.peak_ram_mb}, reasons, "processo não amostrado")
     reasons["disk_peak_bytes"] = "não medido neste estágio"
 
     record = RunRecord(
-        run_id=rid,
+        run_id=run_id,
         corpus_hash=ctx.corpus_hash(),
         sample_id=sample.id,
         duration_s=dur_s,
@@ -170,6 +163,51 @@ def run_stage(
         ctx.append(record)
         raise failure
     return output, record
+
+
+def stage_dir(ctx: M0Context, run_id: str, stage: str, engine_id: str) -> Path:
+    return ctx.out_dir(run_id) / re.sub(r"[^\w.-]+", "_", f"{stage}_{engine_id}")
+
+
+def run_stage(
+    ctx: M0Context,
+    stage: str,
+    runtime: str,
+    script: str,
+    request: Mapping[str, Any],
+    sample: CorpusSample,
+    engine_id: str,
+    model_revision: str,
+    config: Mapping[str, Any],
+    *,
+    run_id: str | None = None,
+    duration_s: float | None = None,
+    timeout_s: float = 6 * 3600,
+    vram_tolerance_mb: int = 300,
+    vram_timeout_s: float = 30.0,
+) -> tuple[dict[str, Any], RunRecord]:
+    rid = run_id or new_run_id()
+    work_dir = stage_dir(ctx, rid, stage, engine_id)
+
+    def body(sampler: ResourceSampler) -> tuple[dict[str, Any], float]:
+        result = run_runtime(
+            runtime,
+            script,
+            request,
+            work_dir,
+            ctx.workspace,
+            timeout_s,
+            ctx.runtimes_root,
+            launcher=ctx.launcher,
+            on_start=sampler.attach_pid,
+        )
+        return result.output, result.wall_s
+
+    return measure_stage(
+        ctx, stage, sample, engine_id, model_revision, config, body,
+        run_id=rid, duration_s=duration_s,
+        vram_tolerance_mb=vram_tolerance_mb, vram_timeout_s=vram_timeout_s,
+    )  # fmt: skip
 
 
 def ensure_ffmpeg_on_path() -> None:

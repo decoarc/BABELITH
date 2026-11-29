@@ -1,0 +1,25 @@
+[project]
+name = "babelith-rt-omnivoice"
+version = "0.0.1"
+description = "BABELITH isolated runtime: k2-fsa OmniVoice TTS (code Apache-2.0, weights CC-BY-NC)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "torch>=2.8",
+    "torchaudio>=2.8",
+    "omnivoice",
+    "soundfile",
+    "huggingface-hub",
+]
+
+[tool.uv]
+package = false
+required-environments = ["sys_platform == 'win32' and platform_machine == 'AMD64'"]
+
+[tool.uv.sources]
+torch = [{ index = "pytorch-cu128" }]
+torchaudio = [{ index = "pytorch-cu128" }]
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true

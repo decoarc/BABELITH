@@ -37,6 +37,7 @@ class LocalLLMClient:
         temperature: float = 0.2,
         seed: int | None = None,
         json_mode: bool = False,
+        extra: dict[str, Any] | None = None,
     ) -> str:
         body: dict[str, Any] = {
             "model": self.model,
@@ -47,6 +48,8 @@ class LocalLLMClient:
             body["seed"] = seed
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        if extra:
+            body.update(extra)
         resp = self._http.post(f"{self.base_url}/v1/chat/completions", json=body)
         resp.raise_for_status()
         data = cast(dict[str, Any], resp.json())

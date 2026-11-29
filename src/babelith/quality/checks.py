@@ -58,3 +58,26 @@ def check_preservation(
             elif in_cand and not in_ref:
                 out.append(Violation("GLOSSARY_ADDED", term))
     return out
+
+
+def check_translation(source: str, translation: str, glossary: Glossary | None) -> list[Violation]:
+    """Cross-lingual checks for source -> translation (spec §5.3).
+
+    Numbers are compared as digit multisets (a number written out in words in the translation
+    counts as missing: limitation recorded in M0). Glossary: every entry whose ``source``
+    occurs in the source text must have its ``preferred`` term in the translation.
+    Negation cannot be compared across languages and is left to human review.
+    """
+    out: list[Violation] = []
+    src_n, tr_n = extract_numbers(source), extract_numbers(translation)
+    missing, added = src_n - tr_n, tr_n - src_n
+    if missing:
+        out.append(Violation("NUMBER_MISSING", ", ".join(sorted(missing.elements()))))
+    if added:
+        out.append(Violation("NUMBER_ADDED", ", ".join(sorted(added.elements()))))
+    if glossary is not None:
+        src_l, tr_l = source.lower(), translation.lower()
+        for e in glossary.entries:
+            if e.source.lower() in src_l and e.preferred.lower() not in tr_l:
+                out.append(Violation("GLOSSARY_MISSING", e.preferred))
+    return out

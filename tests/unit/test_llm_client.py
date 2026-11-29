@@ -54,3 +54,18 @@ def test_http_error_raises():
     )
     with pytest.raises(httpx.HTTPStatusError):
         c.chat([{"role": "user", "content": "x"}])
+
+
+def test_chat_merges_extra_body():
+    seen: dict[str, object] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    c = LocalLLMClient("http://127.0.0.1:8080", "m", transport=httpx.MockTransport(handler))
+    c.chat(
+        [{"role": "user", "content": "x"}],
+        extra={"chat_template_kwargs": {"enable_thinking": False}},
+    )
+    assert seen["chat_template_kwargs"] == {"enable_thinking": False}
