@@ -89,6 +89,25 @@ def _overlap_ms(start: int, end: int, intervals: Sequence[tuple[int, int]]) -> i
     return sum(max(0, min(end, b) - max(start, a)) for a, b in intervals)
 
 
+def _cross_segment_loops(segments: Sequence[ASRSegment], min_repeats: int) -> set[int]:
+    """Indices in runs of >= ``min_repeats`` consecutive segments with identical text.
+
+    Whisper's long-form loop (observed in M0 on a 3 h lesson: "嗯" x38, "中文字幕提供" x35)
+    repeats a whole segment rather than an n-gram inside one.
+    """
+    looped: set[int] = set()
+    i = 0
+    while i < len(segments):
+        key = _norm(segments[i].text).strip()
+        j = i
+        while j + 1 < len(segments) and key and _norm(segments[j + 1].text).strip() == key:
+            j += 1
+        if j - i + 1 >= min_repeats:
+            looped.update(range(i, j + 1))
+        i = j + 1
+    return looped
+
+
 def flag_segments(
     segments: Sequence[ASRSegment],
     locale: str,
@@ -99,6 +118,7 @@ def flag_segments(
     lang = locale.split("-")[0].lower()
     phrases = [_norm(p) for p in phantoms.get(lang, [])]
     out: dict[int, list[HallucinationFlag]] = {}
+    looped = _cross_segment_loops(segments, t.repeat_min)
     for i, s in enumerate(segments):
         flags: list[HallucinationFlag] = []
         ratio = (
@@ -106,7 +126,7 @@ def flag_segments(
         )
         if ratio > t.compression_ratio:
             flags.append(HallucinationFlag.COMPRESSION)
-        if has_repeated_ngram(s.text, locale, t.repeat_min):
+        if i in looped or has_repeated_ngram(s.text, locale, t.repeat_min):
             flags.append(HallucinationFlag.REPEAT)
         text = _norm(s.text)
         if any(p and p in text for p in phrases):

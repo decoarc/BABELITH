@@ -86,3 +86,22 @@ def test_phantom_config_file():
     assert "thanks for watching" in phantoms["en"]
     assert "obrigado por assistir" in phantoms["pt"]
     assert "字幕由" in phantoms["zh"]
+
+
+def test_consecutive_identical_segments_flagged_as_repeat():
+    segs = [seg(0, 1000, "开始"), *[seg(1000 + i * 500, 1400 + i * 500, "嗯") for i in range(4)],
+            seg(4000, 5000, "结束")]  # fmt: skip
+    flags = flag_segments(segs, "zh-CN", {})
+    assert sorted(i for i, f in flags.items() if HallucinationFlag.REPEAT in f) == [1, 2, 3, 4]
+    assert 0 not in flags and 5 not in flags
+
+
+def test_two_identical_segments_not_flagged():
+    segs = [seg(0, 500, "好"), seg(600, 1000, "好")]
+    assert flag_segments(segs, "zh-CN", {}) == {}
+
+
+def test_phantom_config_has_chinese_subtitle_credit():
+    phantoms = load_phantom_phrases(REPO / "config" / "asr" / "phantom_phrases.yaml")
+    flags = flag_segments([seg(0, 1000, "中文字幕提供")], "zh-CN", phantoms)
+    assert flags[0] == [HallucinationFlag.PHANTOM]
