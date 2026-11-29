@@ -31,9 +31,14 @@ def main(argv: list[str]) -> None:
         (d / "flags.json").write_text(
             json.dumps({str(k): [f.value for f in v] for k, v in flags.items()}, indent=2), "utf-8"
         )
-        print(json.dumps({"run_id": run_id, "segments": len(asr.segments),
-                          "flagged_segments": len(flags), "flagged_minutes": round(flagged_ms / 60000, 1),
-                          "by_type": dict(counts)}))  # fmt: skip
+        summary = {
+            "run_id": run_id,
+            "segments": len(asr.segments),
+            "flagged_segments": len(flags),
+            "flagged_minutes": round(flagged_ms / 60000, 1),
+            "by_type": dict(counts),
+        }
+        print(json.dumps(summary))
 
 
 if __name__ == "__main__":
