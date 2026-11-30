@@ -2,7 +2,7 @@ import shutil
 
 import pytest
 
-pytest_plugins = ["fixtures.media", "fixtures.db"]
+pytest_plugins = ["fixtures.media", "fixtures.db", "fixtures.fake_rt"]
 
 
 def ffmpeg_available() -> bool:
