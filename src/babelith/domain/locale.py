@@ -10,7 +10,8 @@ _REGION = re.compile(r"^(?:[a-z]{2}|\d{3})$")
 
 
 def _invalid(tag: str) -> BabelithError:
-    return BabelithError(ErrorCode.INVALID_INPUT, f"idioma inválido: {tag!r} (use BCP-47, ex.: pt-BR)")
+    msg = f"idioma inválido: {tag!r} (use BCP-47, ex.: pt-BR)"
+    return BabelithError(ErrorCode.INVALID_INPUT, msg)
 
 
 def normalize_locale(tag: str, allow_auto: bool = False) -> str:
