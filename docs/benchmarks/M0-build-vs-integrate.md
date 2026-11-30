@@ -52,4 +52,4 @@ usuário (`C:\dev\m0-eval\out\en_10min\en_10min.mp4`).
 Com o teste prático: o pyVideoTrans passa em (1) com ressalva e em (2) parcialmente, falha em
 (4) e não foi testado em (5). Recomendação provisória: **usar como referência** (ideias de
 cache por etapa e agrupamento de trechos), sem integrar; a GPL-3.0 e a ausência de adaptação
-de texto pesam contra integrar. A decisão final fica com o usuário antes do M1.
+de texto pesam contra integrar. **Decisão do usuário (2026-11-30): construir o BABELITH e usar o pyVideoTrans como referência.**
