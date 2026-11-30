@@ -1,6 +1,6 @@
 # M0 — Registros de benchmark
 
-Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). Não editar à mão.
+Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (60 registros). Não editar à mão.
 
 ## asr
 
@@ -39,6 +39,7 @@ Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). N�
 | faster_whisper:large-v3 | en_10min | 0.063 | 7.259 | 2371 | 3071 | infer_s=29.8576; n_flagged_segments=0; n_flags_by_type={}; n_segments=72 |
 | faster_whisper:large-v3 | zh_10min | 0.075 | 5.595 | 2371 | 3147 | infer_s=38.4317; n_flagged_segments=2; n_flags_by_type={"REPEAT": 2}; n_segments=220 |
 | faster_whisper:large-v3 | zh_10min | 0.090 | 5.789 | 2371 | 3130 | infer_s=47.0848; n_flagged_segments=2; n_flags_by_type={"REPEAT": 2}; n_segments=220 |
+| faster_whisper:large-v3 | en_10min | 0.061 | 5.353 | 2765 | 3131 | infer_s=28.679; n_flagged_segments=0; n_flags_by_type={}; n_segments=72 |
 
 ## translate
 
@@ -53,6 +54,7 @@ Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). N�
 | hy_mt2:hy-mt2-7b:nf4 | en_10min | 0.098 | 26.203 | 6603 | 1817 | duplicate_ids=0; empty_translations=0; extra_ids=0; infer_s=26.3943; missing_ids=0; n_units=60; units_with_violations=0; violations_by_code={} |
 | hy_mt2:hy-mt2-7b:nf4 | zh_10min | 0.093 | 24.406 | 6603 | 1818 | duplicate_ids=0; empty_translations=0; extra_ids=0; infer_s=25.9818; missing_ids=0; n_units=55; units_with_violations=0; violations_by_code={} |
 | hy_mt2:hy-mt2-7b:nf4 | zh_10min | 0.111 | 29.565 | 6603 | 2808 | duplicate_ids=0; empty_translations=0; extra_ids=0; infer_s=30.7227; missing_ids=0; n_units=55; units_with_violations=0; violations_by_code={} |
+| hy_mt2:hy-mt2-7b:nf4 | en_10min | 0.144 | 26.822 | 6995 | 2493 | duplicate_ids=0; empty_translations=0; extra_ids=0; infer_s=36.3343; missing_ids=0; n_units=60; units_with_violations=0; violations_by_code={} |
 
 ## adapt
 
@@ -62,6 +64,7 @@ Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). N�
 | llm:qwen3.5-9b-q4km | en_10min | 0.017 | 5.782 | 5870 | 5650 | compression_p10=0.889521; compression_p50=0.889521; expansion_p50=0.66813; expansion_p90=0.783546; mean_attempts_adapted=1; n_units=17; pct_adapted=0.0588235; pct_failed=0; pct_passthrough=0.941176 |
 | llm:qwen3.5-9b-q4km | en_10min | 0.046 | 5.557 | 5581 | 6234 | compression_p10=0.790739; compression_p50=0.833461; expansion_p50=0.731196; expansion_p90=1.12646; mean_attempts_adapted=1.85714; n_units=60; pct_adapted=0.116667; pct_failed=0.0166667; pct_passthrough=0.866667 |
 | llm:qwen3.5-9b-q4km | zh_10min | 0.034 | 5.125 | 5589 | 5859 | compression_p10=0.592585; compression_p50=0.7455; expansion_p50=0.819437; expansion_p90=1.15727; mean_attempts_adapted=1.4; n_units=55; pct_adapted=0.0909091; pct_failed=0.0181818; pct_passthrough=0.890909 |
+| llm:qwen3.5-9b-q4km | en_10min | 0.048 | 6.302 | 5683 | 6233 | compression_p10=0.790739; compression_p50=0.833461; expansion_p50=0.731196; expansion_p90=1.12646; mean_attempts_adapted=1.85714; n_units=60; pct_adapted=0.116667; pct_failed=0.0166667; pct_passthrough=0.866667 |
 
 ## voice_ref
 
@@ -78,6 +81,7 @@ Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). N�
 | qwen3_tts:qwen3-tts-1.7b-base | en_10min | 2.685 | 7.189 | 5983 | 4435 | estimate_err_mean=0.0769882; n_clipped=0; n_items=17; rate_mean_sps=7.98499; rate_std_sps=0.361601; silence_ratio_mean=0.32033; supports_duration_control=False; target_err_mean=0.302062; warnings=target_ms ignorado: Qwen3-TTS não tem controle de duração |
 | qwen3_tts:qwen3-tts-1.7b-base | en_10min | 2.645 | 6.723 | 5165 | 4255 | estimate_err_mean=0.113839; n_clipped=0; n_items=60; rate_mean_sps=7.7974; rate_std_sps=0.602038; silence_ratio_mean=0.361463; supports_duration_control=False; target_err_mean=0.221232; warnings=target_ms ignorado: Qwen3-TTS não tem controle de duração |
 | qwen3_tts:qwen3-tts-1.7b-base | zh_10min | 3.062 | 7.324 | 5591 | 4474 | estimate_err_mean=0.172461; n_clipped=0; n_items=55; rate_mean_sps=7.60415; rate_std_sps=0.805885; silence_ratio_mean=0.398192; supports_duration_control=False; target_err_mean=0.225593; warnings=target_ms ignorado: Qwen3-TTS não tem controle de duração |
+| qwen3_tts:qwen3-tts-1.7b-base | en_10min | 3.087 | 8.291 | 5267 | 4276 | estimate_err_mean=0.113839; n_clipped=0; n_items=60; rate_mean_sps=7.7974; rate_std_sps=0.602038; silence_ratio_mean=0.361463; supports_duration_control=False; target_err_mean=0.221232; warnings=target_ms ignorado: Qwen3-TTS não tem controle de duração |
 
 ## e2e
 
@@ -86,4 +90,5 @@ Gerado por `scripts/m0/report.py` a partir de `m0_runs.jsonl` (55 registros). N�
 | faster_whisper:large-v3|hy_mt2:hy-mt2-7b:nf4|llm:qwen3.5-9b-q4km|qwen3_tts | en_10min | 2.832 | NA (agregado: ver estágios) | NA (agregado: ver estágios) | NA (agregado: ver estágios) | dub_duration_ok=True; n_clips=17; n_overlaps=0; n_truncated=0; n_units=17; offline=False; original_unchanged=True; overlap_ms_total=0; rtf_adapt=0.0173643; rtf_asr=0.0334183; rtf_timeline_mux=0.00343878; rtf_translate=0.118295; rtf_tts=2.65922; video_packets_identical=True |
 | faster_whisper:large-v3|hy_mt2:hy-mt2-7b:nf4|llm:qwen3.5-9b-q4km|qwen3_tts | en_10min | 2.835 | NA (agregado: ver estágios) | NA (agregado: ver estágios) | NA (agregado: ver estágios) | dub_duration_ok=True; n_clips=60; n_overlaps=8; n_truncated=0; n_units=60; offline=False; original_unchanged=True; overlap_ms_total=5620; rtf_adapt=0.0478713; rtf_asr=0.0654329; rtf_timeline_mux=0.00802785; rtf_translate=0.0980473; rtf_tts=2.61546; video_packets_identical=True |
 | faster_whisper:large-v3|hy_mt2:hy-mt2-7b:nf4|llm:qwen3.5-9b-q4km|qwen3_tts | zh_10min | 3.298 | NA (agregado: ver estágios) | NA (agregado: ver estágios) | NA (agregado: ver estágios) | dub_duration_ok=False; n_clips=55; n_overlaps=11; n_truncated=1; n_units=55; offline=False; original_unchanged=True; overlap_ms_total=8630; rtf_adapt=0.0358409; rtf_asr=0.0939658; rtf_timeline_mux=0.00846325; rtf_translate=0.111533; rtf_tts=3.04778; video_packets_identical=True |
+| faster_whisper:large-v3|hy_mt2:hy-mt2-7b:nf4|llm:qwen3.5-9b-q4km|qwen3_tts | en_10min | 3.314 | NA (agregado: ver estágios) | NA (agregado: ver estágios) | NA (agregado: ver estágios) | dub_duration_ok=True; n_clips=60; n_overlaps=8; n_truncated=0; n_units=60; offline=True; original_unchanged=True; overlap_ms_total=5620; rtf_adapt=0.0483348; rtf_asr=0.0619598; rtf_timeline_mux=0.00708317; rtf_translate=0.144337; rtf_tts=3.05142; video_packets_identical=True |
 
