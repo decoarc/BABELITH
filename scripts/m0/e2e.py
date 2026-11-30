@@ -77,7 +77,7 @@ def main(argv: list[str] | None = None) -> None:
     ap.add_argument(
         "--asr-params",
         default='{"compute_type":"int8_float16","vad_filter":true,'
-        '"batched":true,"batch_size":8,"condition_on_previous_text":false,"beam_size":5}',
+        '"batched":false,"condition_on_previous_text":false,"beam_size":5}',
     )
     ap.add_argument("--mt", default="hy_mt2:hy-mt2-1.8b")
     ap.add_argument("--llm", default="qwen3.5-9b-q4km")
