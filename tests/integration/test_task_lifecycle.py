@@ -247,3 +247,58 @@ def test_cancelled_failure_is_not_retried(
     fail_task(db_session, c, code, "cancelado", EXE, RNG, utcnow())
     assert job.state == "cancelled"
     assert {t.state for t in job_tasks(db_session, job.id)} == {"cancelled"}
+
+
+def test_pause_during_last_task_still_completes(db_session: Session, ws: Workspace) -> None:
+    job = new_job(db_session)
+    t = tasks_of(db_session, job)
+    c = start_task(db_session, ws, t["extract_audio"].id, "w", EXE, utcnow())
+    assert c is not None
+    out = write(c.work_dir / "a.wav", b"a")
+    commit_task(db_session, ws, c, [("audio_16k", out, "audio_pcm16k", "wav")], "f1", {})
+    refresh_readiness(db_session, utcnow())
+    c2 = start_task(db_session, ws, t["asr"].id, "w", EXE, utcnow())
+    assert c2 is not None
+    pause_job(db_session, job.id)
+    out2 = write(c2.work_dir / "b.json", b"{}")
+    assert commit_task(db_session, ws, c2, [("asr", out2, "asr_result", "json")], "f2", {})
+    assert job.state == "completed"  # nada mais a fazer: não pode ficar paused/queued para sempre
+
+
+def test_pause_during_terminal_failure_marks_failed(db_session: Session, ws: Workspace) -> None:
+    job = new_job(db_session)
+    c = start_task(
+        db_session, ws, tasks_of(db_session, job)["extract_audio"].id, "w", EXE, utcnow()
+    )
+    assert c is not None
+    pause_job(db_session, job.id)
+    fail_task(db_session, c, ErrorCode.INVALID_INPUT, "fonte mudou", EXE, RNG, utcnow())
+    refresh_readiness(db_session, utcnow())
+    assert job.state == "failed"  # retry_job precisa enxergar o job como failed
+
+
+def test_cancelled_and_interrupted_attempts_remove_temp(db_session: Session, ws: Workspace) -> None:
+    job = new_job(db_session)
+    t = tasks_of(db_session, job)
+    c = start_task(db_session, ws, t["extract_audio"].id, "wks_old", EXE, utcnow())
+    assert c is not None
+    write(c.work_dir / "parcial.wav", b"x")
+    recover(db_session, ws, "wks_new")
+    assert not c.work_dir.exists()  # tentativa interrompida
+    c2 = start_task(db_session, ws, t["extract_audio"].id, "wks_new", EXE, utcnow())
+    assert c2 is not None
+    write(c2.work_dir / "parcial.wav", b"x")
+    cancel_job(db_session, job.id)
+    fail_task(db_session, c2, ErrorCode.CANCELLED, "cancelado", EXE, RNG, utcnow())
+    assert not c2.work_dir.exists()  # tentativa cancelada
+
+
+def test_spurious_cancelled_error_on_active_job_is_retried(
+    db_session: Session, ws: Workspace
+) -> None:
+    job = new_job(db_session)
+    t = tasks_of(db_session, job)["extract_audio"]
+    c = start_task(db_session, ws, t.id, "w", EXE, utcnow())
+    assert c is not None
+    fail_task(db_session, c, ErrorCode.CANCELLED, "runtime cancelado", EXE, RNG, utcnow())
+    assert t.state == "retry_wait" and job.state == "running"  # job não foi cancelado

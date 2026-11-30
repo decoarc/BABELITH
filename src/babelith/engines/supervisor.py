@@ -285,7 +285,11 @@ class EngineRuntime:
             if item is _EOF:
                 raise self._dead(ErrorCode.UNKNOWN, "runtime morto")
             if isinstance(item, ProtocolError):
-                raise self._dead(ErrorCode.INVALID_OUTPUT, f"erro de protocolo: {item}")
+                # never echo the line: it may carry lesson text from a result payload
+                raise self._dead(
+                    ErrorCode.INVALID_OUTPUT,
+                    f"erro de protocolo: {item.reason} ({len(item.line_preview)}+ chars)",
+                )
             if isinstance(item, Message):
                 self._last_beat = now
                 if item.request_id == rid:

@@ -2,7 +2,7 @@
 
 **Data:** 2026-11-30
 **Milestone:** M1 — fundação (branch `m1-fundacao`)
-**Gate do M1:** todos os itens técnicos PASS. Aguarda a revisão final do branch e a aprovação do usuário.
+**Gate do M1:** todos os itens técnicos PASS. A revisão final do branch foi feita e as correções importantes estão aplicadas. Aguarda a aprovação do usuário.
 
 ## Gate do M1 (spec §13)
 
@@ -24,7 +24,7 @@
 
 | Comando | Resultado |
 |---|---|
-| `uv run pytest -m "ffmpeg or not ffmpeg" -v` | exit 0, **270 passed, 1 skipped** |
+| `uv run pytest -m "ffmpeg or not ffmpeg"` (2 rodadas) | exit 0, **283 passed, 1 skipped** |
 | `uv run ruff check` | exit 0 |
 | `uv run ruff format --check` | exit 0 |
 | `uv run pyright` | exit 0, 0 errors |
@@ -39,7 +39,7 @@ O teste pulado é `test_safe_join_refuses_symlink_component`: a conta Windows n�
 
 ## Próxima tarefa
 
-1. Revisão final do branch `m1-fundacao` e decisão do usuário sobre o merge.
+1. Decisão do usuário sobre o merge do branch `m1-fundacao`.
 2. M2 — transcrição robusta (spec §13): runtime persistente do faster-whisper (perfil (c) do M0), chunks/VAD, checkpoints e aula ≥ 3 h com interrupção. Começa só com a aprovação do usuário.
 
 ## Histórico

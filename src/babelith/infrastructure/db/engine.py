@@ -30,6 +30,14 @@ def make_engine(db_path: Path) -> Engine:
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA busy_timeout=5000")
         cur.close()
+        # let SQLAlchemy drive transactions (pysqlite's implicit BEGIN is deferred)
+        dbapi_conn.isolation_level = None
+
+    @event.listens_for(eng, "begin")
+    def _begin_immediate(conn: Any) -> None:  # pyright: ignore[reportUnusedFunction]
+        # take the write lock up front: read-then-write transactions in the worker and the
+        # CLI cannot interleave (no lost updates); transactions are short by design
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
 
     return eng
 

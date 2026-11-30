@@ -32,6 +32,15 @@ from babelith.util.hashing import sha256_file
 Output = tuple[str, Path, str, str]
 
 
+def validation_summary(e: ValidationError, limit: int = 5) -> str:
+    """Error locations and types only: pydantic's message embeds input values (lesson text)."""
+    parts = [
+        f"{'.'.join(str(x) for x in err['loc']) or '<raiz>'}: {err['type']}"
+        for err in e.errors(include_input=False, include_url=False)[:limit]
+    ]
+    return "; ".join(parts) + (f" (+{e.error_count() - limit})" if e.error_count() > limit else "")
+
+
 @dataclass
 class StageContext:
     ws: Workspace
@@ -94,8 +103,12 @@ def run_asr(ctx: StageContext) -> StageOutcome:
     resp = ctx.runtime.request(req.model_dump())
     try:
         result = ASRResult.model_validate_json(out.read_text("utf-8"))
-    except (OSError, ValidationError) as e:
-        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída de ASR inválida: {e}") from e
+    except OSError as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída de ASR ausente: {e}") from e
+    except ValidationError as e:
+        raise BabelithError(
+            ErrorCode.INVALID_OUTPUT, f"saída de ASR inválida: {validation_summary(e)}"
+        ) from None
     return StageOutcome(
         [("asr", out, "asr_result", "json")],
         {"segments": len(result.segments), "audio_duration_ms": resp.get("audio_duration_ms")},

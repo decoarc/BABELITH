@@ -37,6 +37,7 @@ class FakeASR:
     def load(self, payload: dict[str, Any]) -> dict[str, Any]:
         self.behavior = dict(payload.get("behavior") or {})
         meta: dict[str, Any] = {"engine_version": "1", "device": "cpu", "vram_mb": 0}
+        time.sleep(float(self.behavior.get("load_delay_ms", 0)) / 1000)
         if self.behavior.get("spawn_grandchild"):
             flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             child = subprocess.Popen(

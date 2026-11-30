@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
 from babelith.application.planning import STAGE_ORDER, plan_tasks, resolve_engines
+from babelith.application.tasks import update_job_completion
 from babelith.config.settings import Settings, load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
@@ -149,6 +150,7 @@ def resume_job(session: Session, job_id: str) -> Job:
     _touch(job)
     emit_event(session, job.id, "job_resumed", {})
     session.flush()
+    update_job_completion(session, job.id)  # e.g. everything already succeeded
     return job
 
 

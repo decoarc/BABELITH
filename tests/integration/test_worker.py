@@ -210,3 +210,79 @@ def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path)
             for a in s.scalars(select(TaskAttempt).where(TaskAttempt.task_id == t["asr"].id))
         ]
         assert sorted(statuses) == ["interrupted", "succeeded"]
+
+
+@pytest.mark.ffmpeg
+def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path, {"load_delay_ms": 2000, "delay_ms": 30_000})
+    (job_id,) = import_and_create(ctx, video_with_audio)
+
+    def cancel_when_asr_task_starts() -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with ctx.session() as s:
+                asr = next(t for t in job_tasks(s, job_id) if t.stage == "asr")
+                if asr.state == "running":
+                    cancel_job(s, job_id)  # engine ainda carregando
+                    return
+            time.sleep(0.05)
+
+    th = threading.Thread(target=cancel_when_asr_task_starts)
+    th.start()
+    t0 = time.monotonic()
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    th.join()
+    assert time.monotonic() - t0 < 15  # não esperou os 30 s do request
+    assert job_state(ctx, job_id) == "cancelled"
+
+
+@pytest.mark.ffmpeg
+@pytest.mark.slow
+def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
+    # o fake dá OOM no 1º pedido de cada processo. Job A pega o OOM; se o runtime NÃO fosse
+    # descartado, o job B (mesmo lote) rodaria no mesmo processo como 2º pedido e passaria.
+    ctx = make_ctx(tmp_path, {"fail_code_on": {"OOM": 1}})
+    job_a, job_b = import_and_create(ctx, video_with_audio, n_jobs=2)
+    Worker(ctx, poll_s=0.2).run(until_idle=True)
+    with ctx.session() as s:
+        asr_b = next(t for t in job_tasks(s, job_b) if t.stage == "asr")
+        first = s.scalars(
+            select(TaskAttempt).where(TaskAttempt.task_id == asr_b.id, TaskAttempt.attempt_no == 1)
+        ).one()
+        assert first.error_code == "OOM"  # rodou num processo novo (spec §8.2)
+    assert job_state(ctx, job_a) == "failed"
+
+
+@pytest.mark.ffmpeg
+def test_worker_waits_out_a_locked_database(tmp_path: Path, video_with_audio: Path) -> None:
+    import sqlite3
+
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, video_with_audio)
+    released = threading.Event()
+
+    def hold_write_lock() -> None:  # ex.: um `babelith import` longo em outra janela
+        con = sqlite3.connect(ctx.ws.db_path, isolation_level=None)
+        con.execute("BEGIN IMMEDIATE")
+        time.sleep(6.5)  # > busy_timeout (5 s)
+        con.execute("COMMIT")
+        con.close()
+        released.set()
+
+    th = threading.Thread(target=hold_write_lock)
+    th.start()
+    time.sleep(0.2)
+    Worker(ctx, poll_s=0.2).run(until_idle=True)  # não pode morrer com "database is locked"
+    th.join()
+    assert released.is_set() and job_state(ctx, job_id) == "completed"
+
+
+@pytest.mark.ffmpeg
+def test_low_disk_fails_one_task_and_suspends_queue(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    ids = import_and_create(ctx, video_with_audio, n_jobs=3)
+    ctx.settings.execution.min_free_disk_mb = 10**9
+    s = Worker(ctx, poll_s=0.1).run(until_idle=True)
+    states = sorted(job_state(ctx, j) for j in ids)
+    assert states == ["failed", "queued", "queued"]  # só uma falha acionável; o resto espera
+    assert s.suspended_disk_full is True

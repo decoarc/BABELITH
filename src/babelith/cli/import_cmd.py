@@ -24,7 +24,7 @@ def import_command(
         raise typer.Exit(EXIT_INVALID)
     app_ctx = open_context(workspace_option(ctx))
     with app_ctx.session() as s:
-        report = import_media(s, path, recursive=recursive, dry_run=dry_run)
+        report = import_media(s, path, recursive=recursive, dry_run=dry_run, commit=s.commit)
     items = [
         {
             "path": str(i.path),

@@ -79,7 +79,8 @@ def test_protocol_corruption_is_invalid_output(ws: Workspace, wav_16k: Path) -> 
     rt = start(ws, {"corrupt_channel_on": 1})
     with pytest.raises(EngineError) as e:
         rt.request(asr_payload(wav_16k, ws.tmp_dir / "o.json"))
-    assert e.value.code is ErrorCode.INVALID_OUTPUT and "garbage" in e.value.message
+    assert e.value.code is ErrorCode.INVALID_OUTPUT and "não-JSON" in e.value.message
+    assert "garbage" not in e.value.message  # a linha pode conter texto da aula
     assert wait_dead(rt.pid)
     rt.shutdown()
 

@@ -112,3 +112,22 @@ def test_models_match_migration(tmp_path: Path) -> None:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     eng.dispose()
     assert diff == []
+
+
+def test_transactions_take_the_write_lock_up_front(tmp_path: Path) -> None:
+    """Read-then-write in one session must not interleave with another writer (lost update)."""
+    import sqlite3
+
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with session_scope(eng) as s:
+        s.add(_media())
+    with session_scope(eng) as s:
+        s.get(MediaAsset, "med_x")  # só leitura até aqui
+        other = sqlite3.connect(db, timeout=0.2)
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            other.execute("UPDATE media_asset SET size = 2")
+            other.commit()
+        other.close()
+    eng.dispose()

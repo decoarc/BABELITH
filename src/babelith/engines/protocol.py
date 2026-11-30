@@ -16,6 +16,7 @@ MessageType = Literal[
 
 class ProtocolError(Exception):
     def __init__(self, reason: str, line: bytes) -> None:
+        self.reason = reason
         self.line_preview = line[:200].decode("utf-8", "replace")
         super().__init__(f"{reason}: {self.line_preview!r}")
 

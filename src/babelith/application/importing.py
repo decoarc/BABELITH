@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -40,15 +41,26 @@ def _is_media(p: Path) -> bool:
     return p.suffix.lower() in MEDIA_EXTENSIONS
 
 
-def discover(root: Path, recursive: bool) -> list[Path]:
-    """Media files under ``root`` (or ``root`` itself), never following links/reparse points."""
+def discover(
+    root: Path, recursive: bool, errors: list[tuple[Path, str]] | None = None
+) -> list[Path]:
+    """Media files under ``root`` (or ``root`` itself), never following links/reparse points.
+
+    Unreadable directories are skipped and reported in ``errors`` instead of aborting.
+    """
     if root.is_file():
         return [root] if _is_media(root) and not is_reparse_point(root) else []
     found: list[Path] = []
     stack = [root]
     while stack:
         d = stack.pop()
-        with os.scandir(d) as it:
+        try:
+            it = os.scandir(d)
+        except OSError as e:
+            if errors is not None:
+                errors.append((d, f"{type(e).__name__}: {e.strerror or e}"))
+            continue
+        with it:
             for entry in it:
                 p = Path(entry.path)
                 if is_reparse_point(p):
@@ -72,7 +84,12 @@ def _import_one(session: Session, path: Path, course_id: str | None, dry_run: bo
         return ImportItem(
             path, "failed", error_code=ErrorCode.INVALID_INPUT, message=str(e).splitlines()[0]
         )
-    sha = sha256_file(canonical)
+    try:
+        sha = sha256_file(canonical)
+        st = canonical.stat()
+    except OSError as e:
+        msg = f"não foi possível ler o arquivo: {e.strerror or e}"
+        return ImportItem(path, "failed", error_code=ErrorCode.INVALID_INPUT, message=msg)
     existing = session.scalar(
         select(MediaAsset).where(
             MediaAsset.canonical_path == str(canonical), MediaAsset.sha256 == sha
@@ -82,7 +99,6 @@ def _import_one(session: Session, path: Path, course_id: str | None, dry_run: bo
         return ImportItem(path, "existing", media_id=existing.id)
     if dry_run:
         return ImportItem(path, "imported")
-    st = canonical.stat()
     media = MediaAsset(
         id=new_id("med"), course_id=course_id, canonical_path=str(canonical), sha256=sha,
         size=st.st_size, mtime_ns=st.st_mtime_ns, probe_json=json.dumps(pr.raw, ensure_ascii=False),
@@ -94,8 +110,15 @@ def _import_one(session: Session, path: Path, course_id: str | None, dry_run: bo
 
 
 def import_media(
-    session: Session, root: Path, recursive: bool, dry_run: bool = False
+    session: Session,
+    root: Path,
+    recursive: bool,
+    dry_run: bool = False,
+    commit: Callable[[], None] | None = None,
 ) -> ImportReport:
+    """Import media under ``root``. ``commit`` is called after the course and after each item so
+    a long import never holds the database write lock while probing/hashing the next file."""
+    flush: Callable[[], None] = commit or session.flush
     report = ImportReport()
     if root.is_dir() and not dry_run:
         canonical_root = str(root.resolve())
@@ -108,6 +131,12 @@ def import_media(
             session.add(course)
             session.flush()
         report.course_id = course.id
-    for p in discover(root, recursive):
+        flush()
+    errors: list[tuple[Path, str]] = []
+    for p in discover(root, recursive, errors):
         report.items.append(_import_one(session, p, report.course_id, dry_run))
+        flush()
+    for d, why in errors:
+        report.items.append(ImportItem(d, "failed", error_code=ErrorCode.INVALID_INPUT,
+                                       message=f"pasta ilegível: {why}"))  # fmt: skip
     return report

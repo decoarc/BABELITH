@@ -13,6 +13,7 @@ import os
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
@@ -136,6 +137,7 @@ class ProcessTree:
         except psutil.NoSuchProcess:
             self.create_time = 0.0
         self._killed = False
+        self._kill_lock = threading.Lock()
 
     @property
     def pid(self) -> int:
@@ -178,9 +180,13 @@ class ProcessTree:
         return self.popen.poll() is None
 
     def kill_all(self, timeout_s: float = 10) -> None:
-        if self._killed:
-            return
-        self._killed = True
+        with self._kill_lock:  # watcher thread (cancel) and main thread may race here
+            if self._killed:
+                return
+            self._killed = True
+            self._kill_locked(timeout_s)
+
+    def _kill_locked(self, timeout_s: float) -> None:
         procs = _descendants(self.pid)
         if sys.platform == "win32":
             if self._job is not None:

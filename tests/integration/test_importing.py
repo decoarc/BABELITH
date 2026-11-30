@@ -2,6 +2,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 from sqlalchemy.orm import Session
@@ -77,3 +78,50 @@ def test_discover_skips_junctions(tmp_path: Path) -> None:
         capture_output=True,
     )
     assert discover(root, recursive=True) == []
+
+
+@pytest.mark.ffmpeg
+def test_import_commits_per_item_and_survives_os_errors(
+    db_session: Session, tmp_path: Path, video_with_audio: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import babelith.application.importing as imp
+
+    d = tmp_path / "curso"
+    d.mkdir()
+    shutil.copy(video_with_audio, d / "a.mp4")
+    shutil.copy(video_with_audio, d / "b.mp4")
+    real_hash = imp.sha256_file
+
+    def flaky_hash(p: Path) -> str:
+        if p.name == "b.mp4":
+            raise PermissionError(13, "arquivo em uso")
+        return real_hash(p)
+
+    monkeypatch.setattr(imp, "sha256_file", flaky_hash)
+    commits: list[int] = []
+    rep = import_media(db_session, d, recursive=True, commit=lambda: commits.append(1))
+    assert [(i.path.name, i.status) for i in rep.items] == [
+        ("a.mp4", "imported"),
+        ("b.mp4", "failed"),
+    ]
+    assert rep.items[1].error_code == ErrorCode.INVALID_INPUT
+    assert len(commits) >= 2  # curso + cada item, não uma transação longa
+
+
+def test_discover_reports_unreadable_dirs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import babelith.application.importing as imp
+
+    (tmp_path / "ok").mkdir()
+    (tmp_path / "ok" / "a.mp4").write_bytes(b"")
+    (tmp_path / "trancada").mkdir()
+    real = imp.os.scandir
+
+    def scandir(p: Any) -> Any:
+        if Path(p).name == "trancada":
+            raise PermissionError(13, "acesso negado")
+        return real(p)
+
+    monkeypatch.setattr(imp.os, "scandir", scandir)
+    errors: list[tuple[Path, str]] = []
+    assert [p.name for p in discover(tmp_path, recursive=True, errors=errors)] == ["a.mp4"]
+    assert [p.name for p, _ in errors] == ["trancada"]

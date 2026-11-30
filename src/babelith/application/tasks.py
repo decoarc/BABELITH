@@ -281,9 +281,10 @@ def fail_task(
     if task is None:
         return
     job = session.get(Job, task.job_id)
-    cancelled = code == ErrorCode.CANCELLED or (
-        job is not None and job.desired_state == DesiredState.cancelled
-    )
+    # CANCELLED only means "user cancelled" when the job says so; a runtime killed for any
+    # other reason (e.g. a stale cancel) is a transient failure of this attempt.
+    cancelled = job is not None and job.desired_state == DesiredState.cancelled
+    retryable = is_retryable(code) or code == ErrorCode.CANCELLED
     _end_attempt(att, "cancelled" if cancelled else "failed", str(code))
     if task.state != TaskState.running:
         session.flush()
@@ -292,7 +293,8 @@ def fail_task(
     if cancelled:
         _set_task(task, TaskState.cancelled)
         update_job_completion(session, task.job_id)
-    elif is_retryable(code) and task.attempt_count < task.max_attempts:
+        _rm(claim.work_dir)  # spec §8.2: cancelamento encerra filhos e arquivos temporários
+    elif retryable and task.attempt_count < task.max_attempts:
         retry = True
         task.last_error_code, task.last_error = str(code), message
         _set_task(task, TaskState.retry_wait)
@@ -318,17 +320,17 @@ def update_job_completion(session: Session, job_id: str) -> None:
             if t.state not in _TERMINAL_TASK:
                 _set_task(t, TaskState.cancelled)
         job.state = JobState.cancelled
-    elif job.state == JobState.pausing and not running:
-        job.state = JobState.paused
+    elif job.state in _TERMINAL_JOB:
+        pass
     elif tasks and all(t.state == TaskState.succeeded for t in tasks):
-        job.state = JobState.completed
-    elif (
-        job.state in (JobState.running, JobState.queued, JobState.paused)
-        and not any(t.state in _OPEN_TASK for t in tasks)
-        and any(t.state == TaskState.failed for t in tasks)
+        job.state = JobState.completed  # also from pausing/paused: nothing left to run
+    elif not any(t.state in _OPEN_TASK for t in tasks) and any(
+        t.state == TaskState.failed for t in tasks
     ):
         job.state = JobState.failed
         emit_event(session, job.id, "job_failed", {"code": job.last_error_code})
+    elif job.state == JobState.pausing and not running:
+        job.state = JobState.paused
     session.flush()
 
 
@@ -368,10 +370,13 @@ def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: st
     return False
 
 
-def _interrupt(session: Session, att: TaskAttempt) -> bool:
+def _interrupt(session: Session, ws: Workspace, att: TaskAttempt) -> bool:
     task = session.get(Task, att.task_id)
     _end_attempt(att, "interrupted")
-    if task is None or task.state != TaskState.running:
+    if task is None:
+        return False
+    _rm(ws.tmp_dir / task.job_id / task.id / att.id)  # partial output of a dead attempt
+    if task.state != TaskState.running:
         return False
     task.attempt_count = max(0, task.attempt_count - 1)
     task.interrupted_count += 1
@@ -407,7 +412,7 @@ def recover(session: Session, ws: Workspace, worker_session_id: str) -> Recovery
         )
     ).all()
     for att in stale:
-        interrupted += int(_interrupt(session, att))
+        interrupted += int(_interrupt(session, ws, att))
     corrupt = 0
     open_jobs = session.scalars(select(Job).where(Job.state.not_in(list(_TERMINAL_JOB)))).all()
     for job in open_jobs:

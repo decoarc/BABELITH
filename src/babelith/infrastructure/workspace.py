@@ -10,9 +10,14 @@ from pathlib import Path, PurePath
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.util.paths import default_workspace
 
+_LINK_TAGS = frozenset({0xA000000C, 0xA0000003})  # IO_REPARSE_TAG_SYMLINK, _MOUNT_POINT
+
 
 def is_reparse_point(p: Path) -> bool:
-    """True for symlinks and Windows reparse points (junctions, mount points)."""
+    """True for symlinks, junctions and mount points — links that can escape a tree.
+
+    Other reparse points (e.g. OneDrive Files-On-Demand placeholders, dedup) are ordinary files.
+    """
     try:
         st = p.lstat()
     except OSError:
@@ -20,7 +25,9 @@ def is_reparse_point(p: Path) -> bool:
     if stat.S_ISLNK(st.st_mode):
         return True
     attrs = getattr(st, "st_file_attributes", 0)
-    return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+    if not attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+        return False
+    return getattr(st, "st_reparse_tag", 0xA000000C) in _LINK_TAGS
 
 
 def safe_join(base: Path, *parts: str) -> Path:

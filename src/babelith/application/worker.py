@@ -9,14 +9,16 @@ from __future__ import annotations
 import json
 import logging
 import random
+import shutil
 import threading
 import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, TypeVar
 
 from sqlalchemy import select
+from sqlalchemy.exc import OperationalError
 
 from babelith.application.context import AppContext
 from babelith.application.events import emit_event
@@ -43,9 +45,11 @@ from babelith.infrastructure.db.models import Job, MediaAsset, Task
 from babelith.infrastructure.lock import WorkerLock
 
 log = logging.getLogger("babelith.worker")
+T = TypeVar("T")
 _ACTIVE_JOB = (JobState.queued, JobState.running)
+# spec §8.2: OOM also unloads the process; the others mean the runtime is dead/unreliable
 _RUNTIME_FATAL = {ErrorCode.TIMEOUT, ErrorCode.UNKNOWN, ErrorCode.INVALID_OUTPUT,
-                  ErrorCode.CANCELLED}  # fmt: skip
+                  ErrorCode.CANCELLED, ErrorCode.OOM}  # fmt: skip
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,14 @@ class WorkerSummary:
     tasks_failed: int
     cache_hits: int
     recovery: RecoveryReport
+    suspended_disk_full: bool = False
+
+
+class _DiskSuspended(Exception):
+    """Free space below the minimum after one task already failed with DISK_FULL."""
+
+
+_DB_RETRIES = 6
 
 
 def choose_engine(ready: Sequence[tuple[Task, Job]]) -> str | None:
@@ -84,6 +96,7 @@ class Worker:
         self._succeeded = 0
         self._failed = 0
         self._cache_hits = 0
+        self._disk_low_seen = False
 
     # ------------------------------------------------------------------ queue view
     def _ready(self, engine_id: str | None = None) -> list[tuple[Task, Job]]:
@@ -124,24 +137,63 @@ class Worker:
             return s.scalars(q).first() is not None
 
     # ------------------------------------------------------------------ main loop
+    def _db(self, fn: Callable[[], T]) -> T:
+        """Run a short DB step, waiting out 'database is locked' (e.g. a long import)."""
+        for i in range(_DB_RETRIES):
+            try:
+                return fn()
+            except OperationalError as e:
+                if "locked" not in str(e) or i == _DB_RETRIES - 1:
+                    raise
+                log.warning("banco ocupado; tentando de novo", extra={"try": i + 1})
+                self.sleep(self.poll_s)
+        raise AssertionError("unreachable")
+
+    def _disk_low(self) -> bool:
+        free_mb = shutil.disk_usage(self.ctx.ws.root).free // (1024 * 1024)
+        return free_mb < self.ctx.settings.execution.min_free_disk_mb
+
+    def _check_disk(self) -> None:
+        """Let exactly one task fail with an actionable DISK_FULL, then suspend the queue."""
+        if not self._disk_low():
+            self._disk_low_seen = False
+            return
+        if self._disk_low_seen:
+            raise _DiskSuspended
+        self._disk_low_seen = True
+
+    def _recover(self) -> RecoveryReport:
+        with self.ctx.session() as s:
+            return recover(s, self.ctx.ws, self.session_id)
+
     def run(self, until_idle: bool) -> WorkerSummary:
+        suspended = False
         with WorkerLock(self.ctx.ws.lock_path, self.session_id):
-            with self.ctx.session() as s:
-                report = recover(s, self.ctx.ws, self.session_id)
+            report = self._db(self._recover)
             log.info("worker iniciado", extra={"session": self.session_id,
                                                "recovery": report.__dict__})  # fmt: skip
             idle_sleep = self.poll_s
             while True:
-                engine_id = choose_engine(self._ready())
-                if engine_id is None:
-                    if until_idle and not self._has_pending_work():
+                try:
+                    engine_id = choose_engine(self._db(self._ready))
+                    if engine_id is None:
+                        if until_idle and not self._db(self._has_pending_work):
+                            break
+                        self.sleep(idle_sleep)
+                        idle_sleep = min(idle_sleep * 2, 10.0)
+                        continue
+                    idle_sleep = self.poll_s
+                    self._run_engine_batch(engine_id)
+                except _DiskSuspended:
+                    suspended = True
+                    log.warning("fila suspensa: espaço em disco abaixo do mínimo")
+                    if until_idle:
                         break
-                    self.sleep(idle_sleep)
-                    idle_sleep = min(idle_sleep * 2, 10.0)
-                    continue
-                idle_sleep = self.poll_s
-                self._run_engine_batch(engine_id)
-        return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report)
+                    self.sleep(30.0)
+                except OperationalError as e:  # still locked after retries: keep the worker up
+                    log.warning("banco indisponível; aguardando", extra={"err": str(e)[:200]})
+                    self.sleep(max(self.poll_s, 1.0))
+        return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report, suspended)
 
     def _run_engine_batch(self, engine_id: str) -> None:
         try:
@@ -184,6 +236,20 @@ class Worker:
         except EngineError as e:
             log.error("falha ao encerrar runtime", extra={"code": str(e.code), "msg": e.message})
 
+    def _commit(
+        self,
+        claim: Claim,
+        outputs: list[tuple[str, Any, str, str]],
+        fp: str,
+        metrics: dict[str, Any],
+    ) -> bool:
+        with self.ctx.session() as s:
+            return commit_task(s, self.ctx.ws, claim, outputs, fp, metrics)
+
+    def _fail_in_session(self, claim: Claim, code: ErrorCode, message: str) -> None:
+        with self.ctx.session() as s:
+            self._fail(s, claim, code, message)
+
     def _fail(self, s: Any, claim: Claim, code: ErrorCode, message: str) -> None:
         fail_task(s, claim, code, message, self.ctx.settings.execution, self.rng, self.now())
         self._failed += 1
@@ -192,6 +258,7 @@ class Worker:
         self, task_id: str, desc: EngineDescriptor, runtime: EngineRuntime | None
     ) -> EngineRuntime | None:
         ws = self.ctx.ws
+        self._check_disk()
         with self.ctx.session() as s:
             claim = start_task(s, ws, task_id, self.session_id, self.ctx.settings.execution,
                                self.now())  # fmt: skip
@@ -215,9 +282,10 @@ class Worker:
                 return runtime
         watcher_stop = threading.Event()
         holder: list[EngineRuntime | None] = [runtime]
-        threading.Thread(
+        watcher = threading.Thread(
             target=self._watch_cancel, args=(job.id, holder, watcher_stop), daemon=True
-        ).start()
+        )
+        watcher.start()
         try:
             if desc.kind == "runtime" and holder[0] is None:
                 holder[0] = self._start_runtime(desc, job)
@@ -226,32 +294,38 @@ class Worker:
             t0 = time.perf_counter()
             outcome = STAGE_EXECUTORS[task.stage](ctx)
             metrics = {**outcome.metrics, "wall_s": round(time.perf_counter() - t0, 3)}
-            with self.ctx.session() as s:
-                if commit_task(s, ws, claim, outcome.outputs, fp, metrics):
-                    self._succeeded += 1
+            if self._db(lambda: self._commit(claim, outcome.outputs, fp, metrics)):
+                self._succeeded += 1
         except BabelithError as e:
-            with self.ctx.session() as s:
-                self._fail(s, claim, e.code, e.message)
+            code, message = e.code, e.message
+            self._db(lambda: self._fail_in_session(claim, code, message))
             if isinstance(e, EngineError) and e.code in _RUNTIME_FATAL and holder[0] is not None:
                 self._stop_runtime(holder[0])
                 holder[0] = None
         except Exception as e:  # noqa: BLE001 - never leave a task stuck in running
             log.exception("erro inesperado na task", extra={"task": task_id})
-            with self.ctx.session() as s:
-                self._fail(s, claim, ErrorCode.UNKNOWN, f"{type(e).__name__}: {e}")
+            msg = f"{type(e).__name__}: {e}"
+            self._db(lambda: self._fail_in_session(claim, ErrorCode.UNKNOWN, msg))
         finally:
             watcher_stop.set()
+            watcher.join(timeout=self.poll_s * 2 + 5)
         return holder[0]
 
     def _watch_cancel(
         self, job_id: str, holder: list[EngineRuntime | None], stop: threading.Event
     ) -> None:
+        """Poll the job's desired_state; once cancelled, kill the runtime as soon as one exists
+        (it may still be loading). Never touches a runtime after ``stop`` is set."""
+        cancelled = False
         while not stop.wait(self.poll_s):
-            with self.ctx.session() as s:
-                job = s.get(Job, job_id)
-                cancelled = job is None or job.desired_state == DesiredState.cancelled
-            if cancelled:
-                rt = holder[0]
-                if rt is not None:
-                    rt.cancel()
+            if not cancelled:
+                try:
+                    with self.ctx.session() as s:
+                        job = s.get(Job, job_id)
+                        cancelled = job is None or job.desired_state == DesiredState.cancelled
+                except OperationalError:
+                    continue
+            rt = holder[0]
+            if cancelled and rt is not None and not stop.is_set():
+                rt.cancel()
                 return

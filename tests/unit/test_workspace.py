@@ -68,3 +68,19 @@ def test_safe_join_refuses_windows_junction(tmp_path: Path) -> None:
     )
     with pytest.raises(BabelithError):
         safe_join(ws, "junc", "f.txt")
+
+
+def test_cloud_placeholder_is_not_treated_as_link(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """OneDrive Files-On-Demand placeholders are reparse points with a cloud tag, not links."""
+    import stat as st
+    from types import SimpleNamespace
+
+    from babelith.infrastructure.workspace import is_reparse_point
+
+    fake = SimpleNamespace(st_mode=st.S_IFREG, st_file_attributes=0x400, st_reparse_tag=0x9000001A)
+    monkeypatch.setattr(Path, "lstat", lambda self: fake)
+    assert is_reparse_point(tmp_path / "aula.mp4") is False
+    fake.st_reparse_tag = 0xA0000003  # IO_REPARSE_TAG_MOUNT_POINT (junction)
+    assert is_reparse_point(tmp_path / "aula.mp4") is True
