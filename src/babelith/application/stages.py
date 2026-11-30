@@ -1,0 +1,108 @@
+"""Stage executors for the M1 pipeline. They run OUTSIDE any DB transaction."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from pydantic import ValidationError
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from babelith.asr.schema import ASRResult
+from babelith.domain.errors import BabelithError, ErrorCode
+from babelith.engines.contracts import ASRRequest
+from babelith.engines.supervisor import EngineRuntime
+from babelith.infrastructure.artifacts import artifact_path
+from babelith.infrastructure.db.models import (
+    Artifact,
+    Job,
+    MediaAsset,
+    Task,
+    TaskDependency,
+    TaskOutput,
+)
+from babelith.infrastructure.workspace import Workspace
+from babelith.media.extract import extract_audio
+from babelith.media.ffprobe import FFmpegError
+from babelith.util.hashing import sha256_file
+
+Output = tuple[str, Path, str, str]
+
+
+@dataclass
+class StageContext:
+    ws: Workspace
+    media: MediaAsset
+    job: Job
+    task: Task
+    work_dir: Path
+    inputs: dict[str, Path]
+    params: dict[str, Any]
+    runtime: EngineRuntime | None = None
+
+
+@dataclass
+class StageOutcome:
+    outputs: list[Output]
+    metrics: dict[str, Any] = field(default_factory=lambda: {})
+
+
+StageExecutor = Callable[[StageContext], StageOutcome]
+
+
+def stage_inputs(session: Session, ws: Workspace, task: Task) -> dict[str, tuple[Path, str]]:
+    """Outputs of the task's dependencies, by role: (path, sha256)."""
+    dep_ids = session.scalars(
+        select(TaskDependency.depends_on_task_id).where(TaskDependency.task_id == task.id)
+    ).all()
+    out: dict[str, tuple[Path, str]] = {}
+    for o in session.scalars(select(TaskOutput).where(TaskOutput.task_id.in_(dep_ids))).all():
+        art = session.get(Artifact, o.artifact_id)
+        if art is None:
+            raise BabelithError(ErrorCode.INVALID_INPUT, f"artefato ausente: {o.artifact_id}")
+        out[o.role] = (artifact_path(ws, art), art.sha256)
+    return out
+
+
+def run_extract_audio(ctx: StageContext) -> StageOutcome:
+    src = Path(ctx.media.canonical_path)
+    if not src.is_file() or sha256_file(src) != ctx.media.sha256:
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT,
+            f"o arquivo original mudou ou foi movido desde a importação: reimporte ({src.name})",
+        )
+    dst = ctx.work_dir / "audio_16k.wav"
+    try:
+        extract_audio(src, dst, ctx.media.audio_stream_index, 16_000, 1)
+    except FFmpegError as e:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"FFmpeg falhou: {e}") from e
+    return StageOutcome([("audio_16k", dst, "audio_pcm16k", "wav")])
+
+
+def run_asr(ctx: StageContext) -> StageOutcome:
+    if ctx.runtime is None:
+        raise BabelithError(ErrorCode.ENGINE_INCOMPATIBLE, "ASR exige um runtime de engine")
+    out = ctx.work_dir / "asr.json"
+    params = {k: v for k, v in ctx.params.items() if k != "behavior"}
+    req = ASRRequest(
+        schema_version=1, audio_path=str(ctx.inputs["audio_16k"]), locale=ctx.job.source_locale,
+        window_ms=None, params=params, output_path=str(out),
+    )  # fmt: skip
+    resp = ctx.runtime.request(req.model_dump())
+    try:
+        result = ASRResult.model_validate_json(out.read_text("utf-8"))
+    except (OSError, ValidationError) as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída de ASR inválida: {e}") from e
+    return StageOutcome(
+        [("asr", out, "asr_result", "json")],
+        {"segments": len(result.segments), "audio_duration_ms": resp.get("audio_duration_ms")},
+    )
+
+
+STAGE_EXECUTORS: dict[str, StageExecutor] = {
+    "extract_audio": run_extract_audio,
+    "asr": run_asr,
+}

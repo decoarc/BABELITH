@@ -1,0 +1,212 @@
+import json
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import psutil
+import pytest
+import yaml
+from sqlalchemy import select
+
+from babelith.application.importing import import_media
+from babelith.application.jobs import JobRequest, cancel_job, create_job, job_tasks
+from babelith.application.worker import Worker, choose_engine
+from babelith.asr.schema import ASRResult
+from babelith.cli.common import AppContext, open_context
+from babelith.domain.states import JobMode
+from babelith.engines.registry import load_registry
+from babelith.infrastructure.artifacts import artifact_path
+from babelith.infrastructure.db.models import Artifact, Job, JobEvent, Task, TaskAttempt, TaskOutput
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+def _profiles(tmp: Path, behavior: dict[str, Any]) -> Path:
+    d = tmp / "profiles"
+    d.mkdir(exist_ok=True)
+    shutil.copy(REPO / "config" / "profiles" / "fake.yaml", d / "fake.yaml")
+    prof = yaml.safe_load((d / "fake.yaml").read_text("utf-8"))
+    prof["params"] = {"asr": {"behavior": behavior}}
+    (d / "fake.yaml").write_text(yaml.safe_dump(prof), encoding="utf-8")
+    return d
+
+
+def make_ctx(tmp: Path, behavior: dict[str, Any] | None = None) -> AppContext:
+    ctx = open_context(tmp / "ws 明 ação", profiles_dir=_profiles(tmp, behavior or {}))
+    ctx.settings.execution.engine_heartbeat_seconds = 0.5
+    ctx.settings.execution.engine_stall_timeout_seconds = 30
+    ctx.settings.execution.min_free_disk_mb = 0
+    return ctx
+
+
+def import_and_create(ctx: AppContext, media_file: Path, n_jobs: int = 1) -> list[str]:
+    reg = load_registry(ctx.engines_path)
+    ids: list[str] = []
+    with ctx.session() as s:
+        media_id = import_media(s, media_file, recursive=False).items[0].media_id
+        assert media_id is not None
+        for i in range(n_jobs):
+            req = JobRequest(media_id, "auto", ["pt-BR", "en", "es"][i], JobMode.subtitles,
+                             "fake", None)  # fmt: skip
+            ids.append(create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id)
+    return ids
+
+
+def job_state(ctx: AppContext, job_id: str) -> str:
+    with ctx.session() as s:
+        job = s.get(Job, job_id)
+        assert job is not None
+        return job.state
+
+
+def output_path(ctx: AppContext, job_id: str, role: str) -> Path:
+    with ctx.session() as s:
+        tasks = job_tasks(s, job_id)
+        out = s.scalars(
+            select(TaskOutput).where(
+                TaskOutput.task_id.in_([t.id for t in tasks]), TaskOutput.role == role
+            )
+        ).one()
+        art = s.get(Artifact, out.artifact_id)
+        assert art is not None
+        return artifact_path(ctx.ws, art)
+
+
+def events(ctx: AppContext, event_type: str) -> list[JobEvent]:
+    with ctx.session() as s:
+        return list(s.scalars(select(JobEvent).where(JobEvent.event_type == event_type)))
+
+
+def test_choose_engine_priority_then_fifo() -> None:
+    def t(engine: str, prio: int, job_created: str, task_created: str) -> tuple[Any, Any]:
+        task = Task(engine_id=engine, priority=prio, created_at=task_created)
+        job = Job(created_at=job_created)
+        return task, job
+
+    assert choose_engine([]) is None
+    ready = [t("fake_asr", 0, "2026-01-02", "a"), t("ffmpeg", 0, "2026-01-01", "b")]
+    assert choose_engine(ready) == "ffmpeg"  # job mais antigo primeiro
+    ready.append(t("fake_asr", 5, "2026-01-03", "c"))
+    assert choose_engine(ready) == "fake_asr"  # prioridade vence FIFO
+
+
+@pytest.mark.ffmpeg
+def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, video_with_audio)
+    s = Worker(ctx).run(until_idle=True)
+    assert s.tasks_succeeded == 2 and s.tasks_failed == 0
+    assert job_state(ctx, job_id) == "completed"
+    asr = ASRResult.model_validate_json(output_path(ctx, job_id, "asr").read_text("utf-8"))
+    assert asr.audio_duration_ms == pytest.approx(3000, abs=100)
+    assert output_path(ctx, job_id, "audio_16k").suffix == ".wav"
+    assert list(ctx.ws.tmp_dir.rglob("*")) == [] or all(
+        p.is_dir() for p in ctx.ws.tmp_dir.rglob("*")
+    )
+
+
+@pytest.mark.ffmpeg
+def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    ids = import_and_create(ctx, video_with_audio, n_jobs=3)
+    s = Worker(ctx).run(until_idle=True)
+    assert all(job_state(ctx, j) == "completed" for j in ids)
+    assert len(events(ctx, "engine_started")) == 1
+    # 3 extrações idênticas: a 1ª roda, as outras 2 são cache hit; idem para o ASR
+    assert s.cache_hits == 4 and s.tasks_succeeded == 2
+
+
+@pytest.mark.ffmpeg
+def test_source_changed_after_import_fails_with_invalid_input(
+    tmp_path: Path, video_with_audio: Path
+) -> None:
+    src = tmp_path / "cópia 明.mp4"
+    shutil.copy(video_with_audio, src)
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, src)
+    src.write_bytes(src.read_bytes() + b"\x00")  # o arquivo mudou depois da importação
+    Worker(ctx).run(until_idle=True)
+    assert job_state(ctx, job_id) == "failed"
+    with ctx.session() as s:
+        t = {x.stage: x for x in job_tasks(s, job_id)}
+        assert t["extract_audio"].last_error_code == "INVALID_INPUT"
+        assert "reimporte" in (t["extract_audio"].last_error or "")
+        assert t["asr"].state == "blocked"
+
+
+@pytest.mark.ffmpeg
+def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path, {"delay_ms": 20_000})
+    (job_id,) = import_and_create(ctx, video_with_audio)
+
+    def cancel_when_asr_starts() -> None:
+        deadline = time.monotonic() + 30
+        while time.monotonic() < deadline:
+            with ctx.session() as s:
+                started = s.scalars(
+                    select(JobEvent).where(JobEvent.event_type == "engine_started")
+                ).first()
+                if started is not None:
+                    cancel_job(s, job_id)
+                    return
+            time.sleep(0.1)
+
+    th = threading.Thread(target=cancel_when_asr_starts)
+    th.start()
+    t0 = time.monotonic()
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    th.join()
+    assert time.monotonic() - t0 < 15  # não esperou os 20 s do fake
+    assert job_state(ctx, job_id) == "cancelled"
+    with ctx.session() as s:
+        asr = next(t for t in job_tasks(s, job_id) if t.stage == "asr")
+        assert asr.state == "cancelled"
+        assert s.scalars(select(TaskOutput).where(TaskOutput.task_id == asr.id)).first() is None
+    assert json.loads(ctx.ws.runtimes_registry.read_text("utf-8")) == []
+    assert not any(p.is_file() for p in ctx.ws.tmp_dir.rglob("*"))
+
+
+@pytest.mark.ffmpeg
+def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path) -> None:
+    ctx = make_ctx(tmp_path, {"delay_ms": 60_000})
+    (job_id,) = import_and_create(ctx, video_with_audio)
+    code = (
+        "import sys; from babelith.cli import app; "
+        "sys.argv=['babelith','--workspace',sys.argv[1],'worker','run','--until-idle']; app()"
+    )
+    proc = subprocess.Popen([sys.executable, "-c", code, str(ctx.ws.root)])
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline and not events(ctx, "engine_started"):
+        time.sleep(0.2)
+    assert events(ctx, "engine_started"), "o worker não chegou ao ASR"
+    engine_pids = [e["pid"] for e in json.loads(ctx.ws.runtimes_registry.read_text("utf-8"))]
+    for p in [psutil.Process(proc.pid), *psutil.Process(proc.pid).children(recursive=True)]:
+        p.kill()  # sem nenhuma limpeza
+    proc.wait(10)
+    # perfil sem atraso para a retomada (o snapshot do job manda; troca no banco simula ajuste)
+    with ctx.session() as s:
+        job = s.get(Job, job_id)
+        assert job is not None
+        snap = json.loads(job.profile_snapshot_json)
+        snap["profile"]["params"]["asr"]["behavior"] = {}
+        job.profile_snapshot_json = json.dumps(snap)
+    summary = Worker(ctx).run(until_idle=True)
+    assert job_state(ctx, job_id) == "completed"
+    assert summary.recovery.interrupted_tasks == 1
+    for pid in engine_pids:
+        assert not psutil.pid_exists(pid) or psutil.Process(pid).status() == psutil.STATUS_ZOMBIE
+    with ctx.session() as s:
+        t = {x.stage: x for x in job_tasks(s, job_id)}
+        n_extract = s.scalars(
+            select(TaskAttempt).where(TaskAttempt.task_id == t["extract_audio"].id)
+        ).all()
+        assert len(n_extract) == 1  # extração não reexecutada
+        statuses = [
+            a.status
+            for a in s.scalars(select(TaskAttempt).where(TaskAttempt.task_id == t["asr"].id))
+        ]
+        assert sorted(statuses) == ["interrupted", "succeeded"]
