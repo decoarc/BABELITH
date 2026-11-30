@@ -30,7 +30,7 @@ from babelith.bench.records import RunRecord, compute_rtf
 from babelith.export.mux import SubtitleTrack, mux
 from babelith.export.verify import duration_within, video_packet_hash
 from babelith.media.extract import extract_audio
-from babelith.media.ffprobe import FFmpegError, probe, select_audio_stream
+from babelith.media.ffprobe import FFmpegError, ProbeResult, probe, select_audio_stream
 from babelith.runtimes.invoke import build_runtime_env
 from babelith.subtitles.srt import Cue, write_srt
 from babelith.timeline.placement import PlacedClip, render_timeline
@@ -63,6 +63,14 @@ def cut_excerpt(src: Path, dst: Path, duration_ms: int) -> Path:
     if proc.returncode != 0:
         raise FFmpegError("ffmpeg", proc.returncode, proc.stderr.decode("utf-8", "replace"))
     return dst
+
+
+def stream_duration_ms(p: ProbeResult, index: int) -> int:
+    """Duration of one stream (ffprobe ``streams[].duration``); container duration if absent."""
+    for s in p.raw.get("streams") or []:
+        if s.get("index") == index and s.get("duration") not in (None, "N/A"):
+            return round(float(s["duration"]) * 1000)
+    return p.duration_ms
 
 
 def dir_bytes(d: Path) -> int:
@@ -149,8 +157,10 @@ def main(argv: list[str] | None = None) -> None:
     checks = {
         "original_unchanged": sha256_file(sample.path) == original_hash,
         "video_packets_identical": video_packet_hash(out_mkv) == video_packet_hash(excerpt),
+        # Compare with the original AUDIO stream: the stream-copied excerpt cuts video on a
+        # keyframe, so the container (video) can run a few hundred ms past the audio.
         "dub_duration_ok": duration_within(
-            probe(run_dir / "dub_ptbr.wav").duration_ms, p.duration_ms, 100
+            probe(run_dir / "dub_ptbr.wav").duration_ms, stream_duration_ms(p, stream.index), 100
         ),
     }
     wall = time.perf_counter() - t_all
