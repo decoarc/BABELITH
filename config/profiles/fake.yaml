@@ -1,0 +1,8 @@
+# Perfil de teste do M1: FFmpeg real + ASR fake (runtimes/fake). Sem GPU, sem pesos.
+schema_version: 1
+name: fake
+stages:
+  extract_audio: ffmpeg
+  asr: fake_asr
+params:
+  asr: {}

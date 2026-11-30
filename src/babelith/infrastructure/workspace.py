@@ -1,0 +1,109 @@
+"""Workspace layout (spec §9) and path safety helpers (spec §5.1, §15)."""
+
+from __future__ import annotations
+
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path, PurePath
+
+from babelith.domain.errors import BabelithError, ErrorCode
+from babelith.util.paths import default_workspace
+
+
+def is_reparse_point(p: Path) -> bool:
+    """True for symlinks and Windows reparse points (junctions, mount points)."""
+    try:
+        st = p.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode):
+        return True
+    attrs = getattr(st, "st_file_attributes", 0)
+    return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
+
+
+def safe_join(base: Path, *parts: str) -> Path:
+    """Join ``parts`` under ``base``, refusing absolute parts, escapes and link components."""
+    for part in parts:
+        pp = PurePath(part)
+        if pp.is_absolute() or pp.drive or pp.anchor:
+            msg = f"caminho absoluto não permitido: {part!r}"
+            raise BabelithError(ErrorCode.INVALID_INPUT, msg)
+    candidate = base.joinpath(*parts)
+    base_res = base.resolve()
+    try:
+        candidate.resolve().relative_to(base_res)
+    except ValueError:
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT, f"caminho fora do diretório permitido: {candidate}"
+        ) from None
+    cur = base
+    for part in Path(*parts).parts:
+        cur = cur / part
+        if is_reparse_point(cur):
+            raise BabelithError(ErrorCode.INVALID_INPUT, f"link/reparse point no caminho: {cur}")
+    return candidate
+
+
+def assert_output_outside(output: Path, source: Path) -> None:
+    """Refuse an output that is the source itself or lies inside a source directory."""
+    out = output.resolve()
+    src = source.resolve()
+    if out == src or out.is_relative_to(src):
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT, f"a saída não pode ser a origem nem ficar dentro dela: {out}"
+        )
+
+
+@dataclass(frozen=True)
+class Workspace:
+    root: Path
+
+    @property
+    def db_path(self) -> Path:
+        return self.root / "db" / "babelith.sqlite3"
+
+    @property
+    def artifacts_dir(self) -> Path:
+        return self.root / "artifacts"
+
+    @property
+    def jobs_dir(self) -> Path:
+        return self.root / "jobs"
+
+    @property
+    def tmp_dir(self) -> Path:
+        return self.root / "tmp"
+
+    @property
+    def logs_dir(self) -> Path:
+        return self.root / "logs"
+
+    @property
+    def exports_dir(self) -> Path:
+        return self.root / "exports"
+
+    @property
+    def voices_dir(self) -> Path:
+        return self.root / "voices"
+
+    @property
+    def models_dir(self) -> Path:
+        return self.root / "models"
+
+    @property
+    def lock_path(self) -> Path:
+        return self.root / "worker.lock"
+
+    @property
+    def runtimes_registry(self) -> Path:
+        return self.root / "runtimes.json"
+
+    @classmethod
+    def open(cls, root: Path | None = None) -> Workspace:
+        ws = cls(Path(root) if root is not None else default_workspace(os.environ))
+        for d in (ws.db_path.parent, ws.artifacts_dir, ws.jobs_dir, ws.tmp_dir, ws.logs_dir,
+                  ws.exports_dir, ws.voices_dir, ws.models_dir):  # fmt: skip
+            d.mkdir(parents=True, exist_ok=True)
+        return ws
