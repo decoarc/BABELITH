@@ -1,0 +1,114 @@
+from pathlib import Path
+
+import pytest
+from alembic.autogenerate import compare_metadata
+from alembic.migration import MigrationContext
+from sqlalchemy import inspect
+from sqlalchemy.exc import IntegrityError
+
+from babelith.domain.ids import new_id, utcnow_iso
+from babelith.infrastructure.db.engine import downgrade, make_engine, session_scope, upgrade
+from babelith.infrastructure.db.models import Base, Job, MediaAsset, Task
+
+
+def _media(session_id: str = "med_x") -> MediaAsset:
+    return MediaAsset(
+        id=session_id, course_id=None, canonical_path="C:/a 明.mp4", sha256="0" * 64, size=1,
+        mtime_ns=1, probe_json="{}", duration_ms=1000, audio_stream_index=1,
+        created_at=utcnow_iso(),
+    )  # fmt: skip
+
+
+def _job(media_id: str, key: str | None = None) -> Job:
+    now = utcnow_iso()
+    return Job(
+        id=new_id("job"), media_id=media_id, mode="subtitles", source_locale="auto",
+        target_locale="pt-BR", profile_name="fake", profile_snapshot_json="{}", config_hash="h",
+        revision=1, parent_job_id=None, state="queued", desired_state="active",
+        idempotency_key=key, request_hash="r", progress_done=0, progress_total=0,
+        last_error_code=None, last_error=None, created_at=now, updated_at=now,
+    )  # fmt: skip
+
+
+def _task(job_id: str, stage: str = "asr") -> Task:
+    now = utcnow_iso()
+    return Task(
+        id=new_id("tsk"), job_id=job_id, stage=stage, engine_id="fake_asr", unit_key="full",
+        fingerprint=None, state="pending", attempt_count=0, interrupted_count=0, max_attempts=3,
+        priority=0, available_at=now, last_error_code=None, last_error=None,
+        created_at=now, updated_at=now,
+    )  # fmt: skip
+
+
+def test_upgrade_creates_schema_and_pragmas(tmp_path: Path) -> None:
+    db = tmp_path / "db 明.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert c.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+        assert c.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert c.exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
+        names = set(inspect(c).get_table_names())
+    assert {"course", "media_asset", "job", "task", "task_dependency", "task_attempt",
+            "artifact", "task_output", "job_event"} <= names  # fmt: skip
+    eng.dispose()
+
+
+def test_foreign_keys_enforced(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with pytest.raises(IntegrityError), session_scope(eng) as s:
+        s.add(_task("job_missing"))
+    eng.dispose()
+
+
+def test_task_identity_unique(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with session_scope(eng) as s:
+        s.add(_media())
+        s.flush()
+        j = _job("med_x")
+        s.add(j)
+        s.flush()
+        s.add(_task(j.id))
+        jid = j.id
+    with pytest.raises(IntegrityError), session_scope(eng) as s:
+        s.add(_task(jid))
+    eng.dispose()
+
+
+def test_job_idempotency_key_unique(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with session_scope(eng) as s:
+        s.add(_media())
+        s.flush()
+        s.add(_job("med_x", "k1"))
+    with pytest.raises(IntegrityError), session_scope(eng) as s:
+        s.add(_job("med_x", "k1"))
+    eng.dispose()
+
+
+def test_downgrade_to_base_and_back(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    downgrade(db, "base")
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert "job" not in inspect(c).get_table_names()
+    eng.dispose()
+    upgrade(db)
+
+
+def test_models_match_migration(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with eng.connect() as conn:
+        diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
+    eng.dispose()
+    assert diff == []
