@@ -46,3 +46,7 @@ def doctor(
 
 
 app.command("import")(import_command)
+
+from babelith.cli.jobs_cmd import jobs_app  # noqa: E402
+
+app.add_typer(jobs_app, name="jobs")

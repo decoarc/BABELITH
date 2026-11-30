@@ -1,0 +1,129 @@
+"""`babelith jobs ...`: create, inspect and steer jobs (spec §8.1, §10.1)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from typing import Any
+
+import typer
+from sqlalchemy.orm import Session
+
+from babelith.application.jobs import (
+    JobRequest,
+    cancel_job,
+    create_job,
+    job_status,
+    list_jobs,
+    pause_job,
+    resume_job,
+    retry_job,
+)
+from babelith.cli.common import AppContext, fail, open_context, workspace_option
+from babelith.domain.errors import BabelithError
+from babelith.domain.states import JobMode
+from babelith.engines.registry import load_registry
+from babelith.infrastructure.db.models import Job
+
+jobs_app = typer.Typer(no_args_is_help=True, help="Cria e controla jobs.")
+
+
+def _ctx(ctx: typer.Context) -> AppContext:
+    return open_context(workspace_option(ctx))
+
+
+def _echo_json(data: Any) -> None:
+    typer.echo(json.dumps(data, ensure_ascii=False, indent=1))
+
+
+@jobs_app.command("create")
+def create(
+    ctx: typer.Context,
+    media: str = typer.Option(..., "--media", help="ID da mídia importada."),
+    target: str = typer.Option(..., "--target", help="Idioma de destino (BCP-47, ex.: pt-BR)."),
+    source: str = typer.Option("auto", "--source", help="Idioma de origem ou auto."),
+    mode: JobMode = typer.Option(JobMode.subtitles, "--mode", help="subtitles, audio ou full."),
+    profile: str = typer.Option("fake", "--profile", help="Perfil em config/profiles."),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key"),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """Cria um job (idempotente com --idempotency-key)."""
+    app_ctx = _ctx(ctx)
+    try:
+        registry = load_registry(app_ctx.engines_path)
+        with app_ctx.session() as s:
+            req = JobRequest(media, source, target, mode, profile, idempotency_key)
+            job, created = create_job(s, req, app_ctx.profiles_dir, registry, app_ctx.settings)
+            out = {"id": job.id, "created": created, "state": job.state}
+    except BabelithError as e:
+        fail(e)
+    if json_output:
+        _echo_json(out)
+    else:
+        typer.echo(f"{'criado' if created else 'existente'}: {out['id']} ({out['state']})")
+
+
+@jobs_app.command("list")
+def list_command(ctx: typer.Context, json_output: bool = typer.Option(False, "--json")) -> None:
+    """Lista os jobs."""
+    with _ctx(ctx).session() as s:
+        rows = list_jobs(s)
+    if json_output:
+        _echo_json(rows)
+        return
+    for r in rows:
+        typer.echo(f"{r['id']}  {r['state']:24} {r['mode']:9} {r['target_locale']}  {r['profile']}")
+
+
+@jobs_app.command("status")
+def status(
+    ctx: typer.Context, job_id: str, json_output: bool = typer.Option(False, "--json")
+) -> None:
+    """Estado do job e das tasks (sem texto da aula)."""
+    try:
+        with _ctx(ctx).session() as s:
+            st = job_status(s, job_id)
+    except BabelithError as e:
+        fail(e)
+    if json_output:
+        _echo_json(st)
+        return
+    p = st["progress"]
+    typer.echo(f"{st['id']}  {st['state']}  {p['done']}/{p['total']}")
+    for t in st["tasks"]:
+        err = f"  [{t['last_error_code']}] {t['last_error']}" if t["last_error_code"] else ""
+        typer.echo(f"  {t['stage']:14} {t['state']:10} tentativas={t['attempts']}{err}")
+
+
+def _action(ctx: typer.Context, fn: Callable[[Session, str], Job], job_id: str) -> None:
+    try:
+        with _ctx(ctx).session() as s:
+            job = fn(s, job_id)
+            state = job.state
+    except BabelithError as e:
+        fail(e)
+    typer.echo(f"{job_id}: {state}")
+
+
+@jobs_app.command("pause")
+def pause(ctx: typer.Context, job_id: str) -> None:
+    """Impede o início de novas tasks; a task atual termina."""
+    _action(ctx, pause_job, job_id)
+
+
+@jobs_app.command("resume")
+def resume(ctx: typer.Context, job_id: str) -> None:
+    """Retoma um job pausado ou cancelado (só as tasks restantes)."""
+    _action(ctx, resume_job, job_id)
+
+
+@jobs_app.command("cancel")
+def cancel(ctx: typer.Context, job_id: str) -> None:
+    """Cancela o job; checkpoints concluídos permanecem."""
+    _action(ctx, cancel_job, job_id)
+
+
+@jobs_app.command("retry")
+def retry(ctx: typer.Context, job_id: str) -> None:
+    """Reenfileira um job failed, mantendo o histórico de tentativas."""
+    _action(ctx, retry_job, job_id)
