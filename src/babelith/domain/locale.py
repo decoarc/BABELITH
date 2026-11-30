@@ -22,9 +22,7 @@ def normalize_locale(tag: str, allow_auto: bool = False) -> str:
         raise BabelithError(ErrorCode.INVALID_INPUT, "'auto' só é aceito como idioma de origem")
     parts = raw.split("-")
     if not parts or not _LANG.match(parts[0]) or len(parts) > 3:
-        raise BabelithError(
-            ErrorCode.INVALID_INPUT, f"idioma inválido: {tag!r} (use BCP-47, ex.: pt-BR)"
-        )
+        raise _invalid(tag)
     out = [parts[0]]
     rest = parts[1:]
     if rest and _SCRIPT.match(rest[0]):
@@ -32,7 +30,5 @@ def normalize_locale(tag: str, allow_auto: bool = False) -> str:
     if rest and _REGION.match(rest[0]):
         out.append(rest.pop(0).upper())
     if rest:
-        raise BabelithError(
-            ErrorCode.INVALID_INPUT, f"idioma inválido: {tag!r} (use BCP-47, ex.: pt-BR)"
-        )
+        raise _invalid(tag)
     return "-".join(out)

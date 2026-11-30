@@ -59,3 +59,6 @@ pythonVersion = "3.12"
 venvPath = "."
 venv = ".venv"
 extraPaths = ["src", "scripts/m0", "runtimes/_common", "tests/fixtures/runtimes/fake"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["typer.Option", "typer.Argument"]
