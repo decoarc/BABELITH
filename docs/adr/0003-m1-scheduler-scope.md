@@ -13,9 +13,9 @@
 6. **Job Object atribuído logo após o `Popen`:** é seguro porque o bootstrap do runtime não cria filhos antes do `load`. Os netos herdam o job (Windows 8+). Testado com neto que ignora sinais e com o pai morto por `TerminateProcess`.
 7. **Recuperação:** verifica os hashes dos outputs só de jobs não terminais. A verificação por amostragem de jobs concluídos fica para o GC (M6).
 8. **Temporários de tentativas que falharam:** ficam para diagnóstico. Os de sucesso, cancelamento e interrupção (removidos na recuperação) são apagados. A limpeza por idade é do GC (M6).
+9. **Watchdog de heartbeat:** armado só depois do `ready`. Durante o load vale apenas o `engine_stall_timeout_seconds`.
 10. **Transações `BEGIN IMMEDIATE`:** toda transação toma o lock de escrita no início, então ler-e-escrever no worker e na CLI nunca se intercala (sem lost update). Para isso as transações são curtas: a importação faz commit a cada item e calcula probe/hash fora da transação. O worker espera o banco ocupado (`database is locked`) em vez de cair.
 11. **OOM descarrega o runtime** (spec §8.2), assim como `TIMEOUT`, `UNKNOWN`, `INVALID_OUTPUT` e `CANCELLED`. A próxima task usa um processo novo.
-9. **Watchdog de heartbeat:** armado só depois do `ready`. Durante o load vale apenas o `engine_stall_timeout_seconds`.
 
 ## Consequências
 
