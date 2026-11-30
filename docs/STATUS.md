@@ -8,7 +8,7 @@
 |---|---|---|
 | Dois idiomas em amostras reais | PASS | e2e `m0-20261130T142626-71588a` (en) e `m0-20261130T145804-9cfb0a` (zh) |
 | Output reproduzível | PASS | e2e offline e online com saídas idênticas byte a byte (incl. WAV do TTS) |
-| Benchmark | PASS | `docs/benchmarks/M0.md`, `M0-records.md`, `m0_runs.jsonl` (55 registros) |
+| Benchmark | PASS | `docs/benchmarks/M0.md`, `M0-records.md`, `m0_runs.jsonl` (60 registros) |
 | Offline | PASS | e2e `m0-20261130T202835-566957` com rede desligada, exit 0 |
 | Decisão continuar/reutilizar | BLOCKED | aguarda o usuário; recomendação: construir, usar o pyVideoTrans como referência |
 
