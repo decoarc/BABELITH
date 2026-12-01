@@ -80,7 +80,7 @@ class _DiskSuspended(Exception):
 _DB_RETRIES = 6
 
 
-_LOAD_PARAMS = ("model", "compute_type", "device")
+_LOAD_PARAMS = ("model", "compute_type", "device", "quantization")
 
 
 def load_key(desc: EngineDescriptor, params: Mapping[str, Any]) -> str:
@@ -287,6 +287,7 @@ class Worker:
                 model_path=str(path) if path is not None else "", model_id=spec.model_id,
                 model_revision=spec.model_revision,
                 compute_type=params.get("compute_type"), device=params.get("device"),
+                quantization=params.get("quantization"),
             )  # fmt: skip
         return payload
 
@@ -375,6 +376,11 @@ class Worker:
                 hashes["locale"] = job.source_locale
                 hashes["phantoms"] = sha256_file(PHANTOMS_PATH)
                 hashes["merge_algo"] = str(MERGE_ALGO_VERSION)
+            if task.stage == "translate":
+                hashes["unit"] = task.unit_key
+                hashes["target"] = job.target_locale
+                glossary = snap.get("glossary")
+                hashes["glossary"] = str(glossary["content_hash"]) if glossary else "none"
             model = snap.get("models", {}).get(desc.stage)
             fp = task_fingerprint(
                 task.stage, desc, hashes, params,

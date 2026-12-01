@@ -33,6 +33,7 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 from babelith.infrastructure.workspace import Workspace
+from babelith.translate.doc import TranslationDoc, issues_from_translation
 from babelith.translate.units import SentencesDoc, batch_unit_key, batches
 
 TRANSCRIPT_UNIT = "transcript"
@@ -208,6 +209,27 @@ def sync_transcript_issues(session: Session, ws: Workspace, merge_task: Task) ->
     return len(specs)
 
 
+def sync_unit_issues(session: Session, ws: Workspace, task: Task) -> int:
+    """Replace the issues of one translate batch with those implied by its artifact."""
+    try:
+        doc = TranslationDoc.model_validate_json(
+            _output_path(session, ws, task, "translation_batch").read_text("utf-8")
+        )
+    except ValidationError as e:
+        msg = f"tradução ilegível: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"tradução ilegível: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    clear_issues(session, task.job_id, task.unit_key)
+    specs = issues_from_translation(doc)
+    for spec in specs:
+        open_issue(session, task.job_id, unit_key=task.unit_key, code=spec.code,
+                   severity=spec.severity, message=spec.message, excerpt=spec.excerpt,
+                   start_ms=spec.start_ms, end_ms=spec.end_ms)  # fmt: skip
+    return len(specs)
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":
@@ -218,3 +240,5 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         job = session.get(Job, task.job_id)
         assert job is not None
         expand_batches(session, task, load_sentences(session, ws, task), units_per_task(job))
+    elif task.stage == "translate":
+        sync_unit_issues(session, ws, task)
