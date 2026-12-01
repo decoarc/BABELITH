@@ -50,3 +50,11 @@ def test_cues_from_segments_skips_empty_and_fixes_zero_length():
         ASRSegment(start_ms=2000, end_ms=3000, text="  "),
     ]
     assert cues_from_segments(segs, offset_ms=500) == [Cue(500, 1500, "a"), Cue(1500, 1501, "b")]
+
+
+def test_multiline_cue():
+    out = render_srt([Cue(0, 1000, "linha um\nlinha dois"), Cue(1000, 2000, "a\n\n\nb")])
+    assert out == (
+        "1\n00:00:00,000 --> 00:00:01,000\nlinha um\nlinha dois\n\n"
+        "2\n00:00:01,000 --> 00:00:02,000\na\nb\n\n"
+    )

@@ -23,6 +23,12 @@ def format_srt_timestamp(ms: int) -> str:
     return f"{h:02d}:{m:02d}:{s:02d},{milli:03d}"
 
 
+def clean_cue_text(text: str) -> str:
+    """LF line endings and no blank lines inside a cue (a blank line ends an SRT/VTT cue)."""
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    return "\n".join(line for line in lines if line.strip())
+
+
 def render_srt(cues: Sequence[Cue]) -> str:
     parts: list[str] = []
     prev_start = -1
@@ -32,7 +38,7 @@ def render_srt(cues: Sequence[Cue]) -> str:
         if c.start_ms < prev_start:
             raise ValueError(f"cue {n} fora de ordem")
         prev_start = c.start_ms
-        text = c.text.replace("\r\n", "\n").replace("\r", "\n").strip("\n")
+        text = clean_cue_text(c.text)
         start, end = format_srt_timestamp(c.start_ms), format_srt_timestamp(c.end_ms)
         parts.append(f"{n}\n{start} --> {end}\n{text}\n\n")
     return "".join(parts)
