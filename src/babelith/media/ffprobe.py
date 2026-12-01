@@ -37,6 +37,7 @@ class ProbeResult:
     format_name: str
     streams: list[StreamInfo]
     raw: dict[str, Any]
+    start_time_ms: int | None = None
 
 
 def _seconds_to_ms(value: object) -> int | None:
@@ -94,16 +95,22 @@ def probe(path: Path) -> ProbeResult:
     if proc.returncode != 0:
         raise FFmpegError("ffprobe", proc.returncode, stderr)
     raw = cast(dict[str, Any], json.loads(proc.stdout.decode("utf-8")))
+    duration = _seconds_to_ms(cast(dict[str, Any], raw.get("format") or {}).get("duration"))
+    if duration is None:
+        raise FFmpegError("ffprobe", 0, f"duração ausente em {path}")
+    return probe_from_raw(raw)
+
+
+def probe_from_raw(raw: dict[str, Any]) -> ProbeResult:
+    """Rebuild a ProbeResult from stored ffprobe JSON (``MediaAsset.probe_json``)."""
     fmt = cast(dict[str, Any], raw.get("format") or {})
     streams = [_parse_stream(s) for s in cast(list[dict[str, Any]], raw.get("streams") or [])]
-    duration_ms = _seconds_to_ms(fmt.get("duration"))
-    if duration_ms is None:
-        raise FFmpegError("ffprobe", 0, f"duração ausente em {path}")
     return ProbeResult(
-        duration_ms=duration_ms,
+        duration_ms=_seconds_to_ms(fmt.get("duration")) or 0,
         format_name=str(fmt.get("format_name", "")),
         streams=streams,
         raw=raw,
+        start_time_ms=_seconds_to_ms(fmt.get("start_time")),
     )
 
 
@@ -120,3 +127,15 @@ def select_audio_stream(p: ProbeResult, override: int | None = None) -> StreamIn
         if s.default:
             return s
     return audio[0]
+
+
+def audio_timeline_offset_ms(p: ProbeResult, stream_index: int) -> int:
+    """Where sample 0 of the extracted audio sits on the media timeline (spec §5.1).
+
+    FFmpeg drops a leading gap when writing WAV, so a track that starts after the container
+    origin must be shifted back by this much when its times are placed on the video.
+    Missing start times count as 0; a track starting before the origin is clamped to 0.
+    """
+    stream = next((s for s in p.streams if s.index == stream_index), None)
+    stream_start = stream.start_time_ms if stream is not None else None
+    return max(0, (stream_start or 0) - (p.start_time_ms or 0))

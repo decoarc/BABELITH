@@ -286,3 +286,17 @@ def test_low_disk_fails_one_task_and_suspends_queue(tmp_path: Path, video_with_a
     states = sorted(job_state(ctx, j) for j in ids)
     assert states == ["failed", "queued", "queued"]  # só uma falha acionável; o resto espera
     assert s.suspended_disk_full is True
+
+
+@pytest.mark.ffmpeg
+def test_extract_audio_records_audio_meta(tmp_path: Path, video_delayed_audio: Path) -> None:
+    import json
+
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, video_delayed_audio)
+    Worker(ctx).run(until_idle=True)
+    meta = json.loads(output_path(ctx, job_id, "audio_meta").read_text("utf-8"))
+    assert meta["schema_version"] == 1 and meta["sample_rate"] == 16000 and meta["channels"] == 1
+    assert meta["duration_ms"] == pytest.approx(2000, abs=20)
+    assert meta["timeline_offset_ms"] == pytest.approx(1000, abs=50)
+    assert meta["stream_index"] == 1

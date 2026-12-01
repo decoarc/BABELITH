@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import wave
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,7 +28,7 @@ from babelith.infrastructure.db.models import (
 )
 from babelith.infrastructure.workspace import Workspace
 from babelith.media.extract import extract_audio
-from babelith.media.ffprobe import FFmpegError
+from babelith.media.ffprobe import FFmpegError, audio_timeline_offset_ms, probe_from_raw
 from babelith.util.hashing import sha256_file
 
 Output = tuple[str, Path, str, str]
@@ -88,7 +90,27 @@ def run_extract_audio(ctx: StageContext) -> StageOutcome:
         extract_audio(src, dst, ctx.media.audio_stream_index, 16_000, 1)
     except FFmpegError as e:
         raise BabelithError(ErrorCode.INVALID_INPUT, f"FFmpeg falhou: {e}") from e
-    return StageOutcome([("audio_16k", dst, "audio_pcm16k", "wav")])
+    meta = ctx.work_dir / "audio_meta.json"
+    meta.write_text(json.dumps(audio_meta(ctx.media, dst)), encoding="utf-8")
+    return StageOutcome(
+        [("audio_16k", dst, "audio_pcm16k", "wav"), ("audio_meta", meta, "audio_meta", "json")]
+    )
+
+
+def audio_meta(media: MediaAsset, wav: Path) -> dict[str, Any]:
+    """Timeline facts of the extracted 16 kHz WAV (spec §5.1): measured duration and the
+    offset that places WAV time 0 on the media timeline."""
+    with wave.open(str(wav), "rb") as w:
+        rate, channels, frames = w.getframerate(), w.getnchannels(), w.getnframes()
+    p = probe_from_raw(json.loads(media.probe_json))
+    return {
+        "schema_version": 1,
+        "sample_rate": rate,
+        "channels": channels,
+        "duration_ms": frames * 1000 // rate,
+        "timeline_offset_ms": audio_timeline_offset_ms(p, media.audio_stream_index),
+        "stream_index": media.audio_stream_index,
+    }
 
 
 def run_asr(ctx: StageContext) -> StageOutcome:
