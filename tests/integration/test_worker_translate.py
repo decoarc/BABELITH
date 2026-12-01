@@ -319,3 +319,20 @@ def test_target_srt_cues_within_unit_windows(tmp_path: Path, audio_1min: Path) -
         k = max(i for i, u in enumerate(units) if u.start_ms <= c[0])
         limit = units[k + 1].start_ms if k + 1 < len(units) else units[k].end_ms + 1_000
         assert units[k].start_ms <= c[0] < c[1] <= limit
+
+
+def test_m3_gate_snapshot_of_a_real_fake_job(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.application.exports import export_job
+    from babelith.bench.m3_gate import collect_snapshot, evaluate_m3_gate
+
+    ctx = make_ctx(tmp_path, {"drop_numbers_on": ["sen_00001"], "cjk_on": ["sen_00003"]})
+    j1 = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    j2 = create(ctx, audio_1min, target="zh-CN")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        paths = export_job(s, ctx.ws, j1, "all")
+        snap = collect_snapshot(s, ctx.ws, j1, second_job_id=j2, export_paths=paths)
+    checks = evaluate_m3_gate(snap)
+    assert all(checks.values()), checks
+    assert sum(1 for t in snap["translations"] if t["translated_text"] is None) == 1
