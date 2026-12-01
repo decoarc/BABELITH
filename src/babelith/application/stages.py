@@ -23,10 +23,23 @@ from babelith.asr.schema import (
     LanguageDetectResult,
     parse_sanitized,
 )
-from babelith.asr.transcript import build_transcript, issues_from_transcript, srt_from_transcript
+from babelith.asr.transcript import (
+    TranscriptDoc,
+    build_transcript,
+    issues_from_transcript,
+    srt_from_transcript,
+)
 from babelith.domain.errors import BabelithError, ErrorCode
-from babelith.engines.contracts import ASRChunkRequest, LanguageDetectRequest
+from babelith.engines.contracts import (
+    ASRChunkRequest,
+    GlossaryPair,
+    LanguageDetectRequest,
+    TranslateBatchRequest,
+    TranslateBatchResult,
+    TranslateUnitIn,
+)
 from babelith.engines.supervisor import EngineRuntime
+from babelith.glossary import Glossary
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
     Artifact,
@@ -41,6 +54,25 @@ from babelith.infrastructure.workspace import Workspace
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError, audio_timeline_offset_ms, probe_from_raw
 from babelith.media.silence import detect_silences
+from babelith.subtitles.cues import (
+    CueLimits,
+    ReadabilityReport,
+    place_cues,
+    readability,
+    split_unit,
+)
+from babelith.subtitles.srt import Cue, render_srt
+from babelith.subtitles.vtt import render_vtt
+from babelith.text.sentences import SentenceInput, is_cjk_locale, segment_sentences
+from babelith.translate.doc import TranslationDoc, TranslationUnit
+from babelith.translate.units import (
+    SentencesDoc,
+    batch_ordinal,
+    batches,
+    context_for,
+    sentences_doc,
+)
+from babelith.translate.validate import UnitVerdict, validate_batch_ids, validate_unit
 from babelith.util.hashing import sha256_file
 
 Output = tuple[str, Path, str, str]
@@ -300,6 +332,251 @@ def run_merge_transcript(ctx: StageContext) -> StageOutcome:
     )  # fmt: skip
 
 
+SENTENCE_PARAMS = ("pause_ms", "max_ms", "min_ms")
+# Bump when the stage's algorithm changes: part of the fingerprint, so old cache is not reused.
+SENTENCES_ALGO_VERSION = 2  # 2: mixed-script join
+TRANSLATE_ALGO_VERSION = 2  # validator rules + runtime prompts (runtimes/hy_mt2/hy_core.py)
+CUES_ALGO_VERSION = 1
+
+
+def algo_version(stage: str) -> str | None:
+    """Algorithm version of a stage (fingerprint input), read at call time."""
+    versions = {"segment_sentences": SENTENCES_ALGO_VERSION, "translate": TRANSLATE_ALGO_VERSION,
+                "build_subtitles": CUES_ALGO_VERSION}  # fmt: skip
+    v = versions.get(stage)
+    return None if v is None else str(v)
+
+
+def run_segment_sentences(ctx: StageContext) -> StageOutcome:
+    path = ctx.inputs.get("transcript")
+    if path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ausente")
+    doc = _read_model(TranscriptDoc, path, "transcrição")
+    inputs = [SentenceInput(s.id, s.start_ms, s.end_ms, s.text_normalized)
+              for s in doc.segments if not s.excluded and s.text_normalized.strip()]  # fmt: skip
+    params = {k: int(v) for k, v in ctx.params.items() if k in SENTENCE_PARAMS}
+    units = segment_sentences(inputs, doc.locale, **params)
+    out_doc = sentences_doc(units, job_id=ctx.job.id, locale=doc.locale,
+                            transcript_sha256=sha256_file(path), params=params)  # fmt: skip
+    out = ctx.work_dir / "sentences.json"
+    out.write_text(out_doc.model_dump_json(), encoding="utf-8")
+    reasons: dict[str, int] = {}
+    for u in units:
+        reasons[u.split_reason] = reasons.get(u.split_reason, 0) + 1
+    return StageOutcome(
+        [("sentences", out, "sentences", "json")],
+        {"units": len(units), "segments": len(inputs), "split_reasons": reasons,
+         "max_unit_ms": max((u.end_ms - u.start_ms for u in units), default=0)},
+    )  # fmt: skip
+
+
+MAX_TRANSLATE_RETRIES = 2
+
+
+def job_glossary(job: Job) -> Glossary | None:
+    """The glossary frozen in the job snapshot (None when the job has none)."""
+    snap: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    data = snap.get("glossary")
+    if not data:
+        return None
+    return Glossary.model_validate({k: v for k, v in data.items() if k != "content_hash"})
+
+
+def _glossary_hash(job: Job) -> str | None:
+    data = json.loads(job.profile_snapshot_json).get("glossary")
+    return str(data["content_hash"]) if data else None
+
+
+def _translate_once(
+    rt: EngineRuntime, ctx: StageContext, doc: SentencesDoc, ids: list[str],
+    glossary: Glossary | None, attempt: int,
+) -> tuple[TranslateBatchResult, dict[str, str]]:  # fmt: skip
+    by_id = {u.id: u for u in doc.units}
+    units: list[TranslateUnitIn] = []
+    for uid in ids:
+        before, after = context_for(doc, uid)
+        units.append(TranslateUnitIn(id=uid, text=by_id[uid].text, context_before=before,
+                                     context_after=after))  # fmt: skip
+    out = ctx.work_dir / f"translate_attempt{attempt}.json"
+    pairs = [GlossaryPair(source=e.source, preferred=e.preferred)
+             for e in (glossary.entries if glossary else [])]  # fmt: skip
+    req = TranslateBatchRequest(
+        schema_version=1, kind="translate", source_locale=doc.locale,
+        target_locale=ctx.job.target_locale, units=units, glossary=pairs,
+        params=_engine_params(ctx), attempt=attempt, output_path=str(out),
+    )  # fmt: skip
+    rt.request(req.model_dump(mode="json"))
+    result = _read_model(TranslateBatchResult, out, "saída de tradução")
+    texts: dict[str, str] = {}
+    for u in result.units:  # first answer per wanted id; extras and duplicates ignored
+        if u.id in ids and u.id not in texts:
+            texts[u.id] = u.text
+    return result, texts
+
+
+def run_translate(ctx: StageContext) -> StageOutcome:
+    rt = _runtime(ctx)
+    path = ctx.inputs.get("sentences")
+    if path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "sentenças ausentes")
+    doc = _read_model(SentencesDoc, path, "sentenças")
+    ordinal = batch_ordinal(ctx.task.unit_key)
+    plan = dict(batches(doc, int(ctx.params.get("units_per_task", 40))))
+    if ordinal not in plan:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"lote inexistente: {ctx.task.unit_key}")
+    ids = plan[ordinal]
+    glossary = job_glossary(ctx.job)
+    by_id = {u.id: u for u in doc.units}
+    verdicts: dict[str, UnitVerdict] = {}
+    final: dict[str, str] = {}
+    attempts: dict[str, int] = dict.fromkeys(ids, 0)
+    pending = list(ids)
+    result: TranslateBatchResult | None = None
+    answered = False
+    infer_s = 0.0
+    max_retries = int(ctx.params.get("max_retries", MAX_TRANSLATE_RETRIES))
+    for attempt in range(max_retries + 1):
+        if not pending:
+            break
+        result, texts = _translate_once(rt, ctx, doc, pending, glossary, attempt)
+        infer_s += result.infer_s
+        answered = answered or bool(texts)
+        retry_next: list[str] = []
+        for uid in pending:
+            attempts[uid] += 1
+            v = validate_unit(by_id[uid].text, texts.get(uid), doc.locale,
+                              ctx.job.target_locale, glossary)  # fmt: skip
+            verdicts[uid] = v
+            if v.retry:
+                retry_next.append(uid)
+            else:
+                final[uid] = texts[uid]
+        pending = retry_next
+    if ids and not answered:
+        problems = validate_batch_ids(ids, [u.id for u in result.units] if result else [])
+        raise BabelithError(
+            ErrorCode.INVALID_OUTPUT,
+            f"o runtime não devolveu nenhuma unidade pedida ({len(problems)} problemas)",
+        )
+    units: list[TranslationUnit] = []
+    for uid in ids:
+        v = verdicts.get(uid, UnitVerdict(True, False))
+        text = final.get(uid)
+        status = "missing" if text is None else ("warning" if v.codes else "ok")
+        units.append(TranslationUnit(
+            id=uid, start_ms=by_id[uid].start_ms, end_ms=by_id[uid].end_ms,
+            source_text=by_id[uid].text, translated_text=text, attempts=attempts[uid],
+            codes=list(v.codes), detail=v.detail, status=status,
+        ))  # fmt: skip
+    engine: dict[str, Any] = {}
+    if result is not None:
+        engine = {"engine_id": result.engine_id, "model_id": result.model_id,
+                  "model_revision": result.model_revision,
+                  "prompt_template": result.prompt_template}  # fmt: skip
+    out_doc = TranslationDoc(
+        schema_version=1, batch_ordinal=ordinal, source_locale=doc.locale,
+        target_locale=ctx.job.target_locale, glossary_hash=_glossary_hash(ctx.job),
+        engine=engine, units=units,
+    )  # fmt: skip
+    out = ctx.work_dir / "translation_batch.json"
+    out.write_text(out_doc.model_dump_json(), encoding="utf-8")
+    return StageOutcome(
+        [("translation_batch", out, "translation_batch", "json")],
+        {"units": len(units), "retried": sum(1 for u in units if u.attempts > 1),
+         "missing": sum(1 for u in units if u.status == "missing"),
+         "warnings": sum(1 for u in units if u.status == "warning"),
+         "infer_s": round(infer_s, 3),
+         "chars_in": sum(len(u.source_text) for u in units),
+         "chars_out": sum(len(u.translated_text or "") for u in units)},
+    )  # fmt: skip
+
+
+SUBTITLE_ROLES = ("subs_source_srt", "subs_source_vtt", "subs_target_srt", "subs_target_vtt")
+
+
+def _anchors(bounds: list[tuple[int, int]]) -> list[int]:
+    """Internal segment boundaries of a unit: the middle of each inter-segment gap."""
+    return [(a[1] + b[0]) // 2 for a, b in zip(bounds, bounds[1:], strict=False)]
+
+
+def unit_cues(
+    doc: SentencesDoc, texts: dict[str, str], limits: CueLimits, cjk: bool, offset_ms: int
+) -> list[Cue]:
+    """Cues of every unit that has a text, in the unit windows, shifted to the media timeline.
+    A unit never extends past the start of the next unit (with or without text)."""
+    cues: list[Cue] = []
+    units = doc.units
+    for k, u in enumerate(units):
+        text = texts.get(u.id)
+        if not text:
+            continue
+        next_start = units[k + 1].start_ms if k + 1 < len(units) else None
+        end = u.end_ms if next_start is None else max(u.start_ms + 1, min(u.end_ms, next_start))
+        pieces = split_unit(text, limits, cjk)
+        for c in place_cues(u.start_ms, end, pieces, _anchors(list(u.segment_bounds)),
+                            next_start, limits, cjk=cjk):  # fmt: skip
+            cues.append(Cue(c.start_ms + offset_ms, c.end_ms + offset_ms, c.text))
+    return cues
+
+
+def _report(rep: ReadabilityReport, cues: list[Cue]) -> dict[str, Any]:
+    return {"cues": len(cues), "over_cps": len(rep.over_cps), "too_short": len(rep.too_short),
+            "too_long": len(rep.too_long)}  # fmt: skip
+
+
+def run_build_subtitles(ctx: StageContext) -> StageOutcome:
+    t_path, s_path = ctx.inputs.get("transcript"), ctx.inputs.get("sentences")
+    if t_path is None or s_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ou sentenças ausentes")
+    transcript = _read_model(TranscriptDoc, t_path, "transcrição")
+    doc = _read_model(SentencesDoc, s_path, "sentenças")
+    translated: dict[str, str] = {}
+    missing: list[str] = []
+    batch_keys = sorted(k for k in ctx.inputs if k.startswith("translation_batch@"))
+    for key in batch_keys:
+        tdoc = _read_model(TranslationDoc, ctx.inputs[key], f"tradução {key.split('@')[1]}")
+        for u in tdoc.units:
+            if u.translated_text:
+                translated[u.id] = u.translated_text
+            else:
+                missing.append(u.id)
+    covered = set(translated) | set(missing)
+    absent = [u.id for u in doc.units if u.id not in covered]
+    if absent:
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT, f"{len(absent)} unidades sem resultado de tradução"
+        )
+    limits = CueLimits.from_params(ctx.params)
+    offset = transcript.timeline_offset_ms
+    src_cjk, tgt_cjk = is_cjk_locale(doc.locale), is_cjk_locale(ctx.job.target_locale)
+    source = unit_cues(doc, {u.id: u.text for u in doc.units}, limits, src_cjk, offset)
+    target = unit_cues(doc, translated, limits, tgt_cjk, offset)
+    files: list[tuple[str, Path, str, str]] = []
+    plan = (("subs_source_srt", source, "srt"), ("subs_source_vtt", source, "vtt"),
+            ("subs_target_srt", target, "srt"), ("subs_target_vtt", target, "vtt"))  # fmt: skip
+    for role, cues, fmt in plan:
+        path = ctx.work_dir / f"{role}.{fmt}"
+        with path.open("w", encoding="utf-8", newline="\n") as f:
+            f.write(render_srt(cues) if fmt == "srt" else render_vtt(cues))
+        files.append((role, path, f"subtitle_{fmt}", fmt))
+    target_rep = _report(readability(target, limits, tgt_cjk), target)
+    report: dict[str, Any] = {
+        "schema_version": 1, "source_locale": doc.locale, "target_locale": ctx.job.target_locale,
+        "units_total": len(doc.units), "units_missing": sorted(missing),
+        "max_cps": limits.max_cps,
+        "source": _report(readability(source, limits, src_cjk), source),
+        "target": target_rep,
+    }  # fmt: skip
+    rpath = ctx.work_dir / "subtitles_report.json"
+    rpath.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    files.append(("subtitles_report", rpath, "subtitles_report", "json"))
+    return StageOutcome(
+        files,
+        {"units": len(doc.units), "missing": len(missing), "cues_source": len(source),
+         "cues_target": len(target), "over_cps_target": target_rep["over_cps"]},
+    )  # fmt: skip
+
+
 # output roles each stage must produce: a cached donor missing one is not reused
 STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "extract_audio": frozenset({"audio_16k", "audio_meta"}),
@@ -307,6 +584,9 @@ STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "detect_language": frozenset({"language_detection"}),
     "asr": frozenset({"asr_chunk"}),
     "merge_transcript": frozenset({"transcript", "srt_source"}),
+    "segment_sentences": frozenset({"sentences"}),
+    "translate": frozenset({"translation_batch"}),
+    "build_subtitles": frozenset({*SUBTITLE_ROLES, "subtitles_report"}),
 }
 
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
@@ -315,4 +595,7 @@ STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "detect_language": run_detect_language,
     "asr": run_asr_chunk,
     "merge_transcript": run_merge_transcript,
+    "segment_sentences": run_segment_sentences,
+    "translate": run_translate,
+    "build_subtitles": run_build_subtitles,
 }

@@ -7,7 +7,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 def test_load_example_glossary():
     g = load_glossary(REPO / "config" / "glossaries" / "digital-painting-en-zh-ptbr.yaml")
-    assert g.id == "digital-painting-en-zh-ptbr" and g.version == 1 and g.locale == "pt-BR"
+    assert g.id == "digital-painting-en-zh-ptbr" and g.version == 2 and g.locale == "pt-BR"
     assert g.entries[2] == GlossaryEntry(
         source="明暗交界线", source_locale="zh-CN", preferred="limite entre luz e sombra"
     )

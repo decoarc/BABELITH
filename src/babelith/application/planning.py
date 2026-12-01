@@ -1,8 +1,10 @@
 """Pipeline stages and task DAG planning (spec §5, ADR 0004).
 
 M2: extract_audio → plan_chunks → [detect_language] → asr × chunk → merge_transcript.
-The per-chunk ``asr`` tasks do not exist at job creation: ``plan_chunks`` creates them when
-it succeeds (``application.expansion``).
+M3 (ADR 0005): → segment_sentences → translate × batch → build_subtitles.
+The per-chunk ``asr`` and per-batch ``translate`` tasks do not exist at job creation:
+``plan_chunks`` / ``segment_sentences`` create them when they succeed
+(``application.expansion``).
 """
 
 from __future__ import annotations
@@ -22,7 +24,7 @@ from babelith.engines.registry import require_engine
 from babelith.infrastructure.db.models import Job, Task, TaskDependency
 
 CPU_ENGINE = "builtin_cpu"
-PROFILE_STAGES = ("extract_audio", "asr")  # stages whose engine the profile chooses
+PROFILE_STAGES = ("extract_audio", "asr", "translate")  # stages whose engine the profile chooses
 
 
 @dataclass(frozen=True)
@@ -43,9 +45,18 @@ PIPELINE_M2: tuple[StageSpec, ...] = (
         "merge_transcript", ("extract_audio", "plan_chunks", "detect_language"), CPU_ENGINE, "merge"
     ),  # fmt: skip
 )
-SPECS = {s.name: s for s in PIPELINE_M2}
-STAGE_ORDER = {s.name: i for i, s in enumerate(PIPELINE_M2)}
-DYNAMIC_STAGES = frozenset({"asr"})  # created by expansion, not at job creation
+PIPELINE_M3: tuple[StageSpec, ...] = (
+    *PIPELINE_M2,
+    StageSpec("segment_sentences", ("merge_transcript",), CPU_ENGINE, "sentences"),
+    StageSpec("translate", ("segment_sentences",), "translate", "translate"),
+    StageSpec(
+        "build_subtitles", ("merge_transcript", "segment_sentences"), CPU_ENGINE, "subtitles"
+    ),  # fmt: skip
+)
+PIPELINE = PIPELINE_M3
+SPECS = {s.name: s for s in PIPELINE}
+STAGE_ORDER = {s.name: i for i, s in enumerate(PIPELINE)}
+DYNAMIC_STAGES = frozenset({"asr", "translate"})  # created by expansion, not at job creation
 
 
 def stage_params(snapshot: Mapping[str, Any], stage: str) -> dict[str, Any]:
@@ -99,7 +110,7 @@ def plan_tasks(
 ) -> list[Task]:
     auto = job.source_locale == "auto"
     by_stage: dict[str, Task] = {}
-    for spec in PIPELINE_M2:
+    for spec in PIPELINE:
         if spec.name in DYNAMIC_STAGES or (spec.only_auto and not auto):
             continue
         state = TaskState.pending if spec.depends_on else TaskState.ready
@@ -108,7 +119,7 @@ def plan_tasks(
         session.add(t)
         by_stage[spec.name] = t
     session.flush()
-    for spec in PIPELINE_M2:
+    for spec in PIPELINE:
         if spec.name not in by_stage:
             continue
         for dep in spec.depends_on:

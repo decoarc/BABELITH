@@ -32,7 +32,7 @@ uv run babelith export <job_id> --format srt                              # cóp
   - `fake`: testes, sem GPU.
 - **Origem:** informe `--source` sempre que souber o idioma. Com `auto`, o idioma é detectado em 5 amostras com fala. Uma detecção incerta abre a issue `LANGUAGE_UNCERTAIN`.
 - **Interromper a qualquer momento** (Ctrl+C, fechar o terminal, queda de energia): o próximo `worker run` retoma no primeiro chunk não concluído. Chunks concluídos nunca são refeitos.
-- **Export:** grava em `exports\<curso>\<mídia>\<locale>\r<revisão>\<mídia>.<locale>.srt`. Nunca sobrescreve: um novo export vira `<mídia>-2.<locale>.srt`.
+- **Export:** desde o M3, o `export` grava as legendas original e traduzida em SRT/VTT (`docs/runbooks/m3-legendas.md`). O SRT só da transcrição continua em `jobs status` (`outputs.srt_source`).
 
 ## Issues de revisão
 

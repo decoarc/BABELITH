@@ -3,6 +3,7 @@
 import contextlib
 import json
 import os
+import re
 import sqlite3
 import subprocess
 import time
@@ -66,12 +67,13 @@ def test_m2_flow_import_create_worker_export(tmp_path: Path, audio_9min: Path) -
     assert Path(st["outputs"]["srt_source"]).is_file()
     r = cli(ws, env, "export", job_id, "--format", "srt", "--json")
     assert r.returncode == 0, r.stderr
-    out = Path(json.loads(r.stdout)["path"])
-    assert out.parent == ws / "exports" / "sem-curso" / "aula-longa" / "en" / "r1"
-    assert out.name == "aula-longa.en.srt"
+    out, target = (Path(p) for p in json.loads(r.stdout)["paths"])
+    assert out.parent == ws / "exports" / "sem-curso" / "aula-longa" / "pt-br" / "r1"
+    assert out.name == "aula-longa.en.srt" and target.name == "aula-longa.pt-BR.srt"
     text = out.read_bytes().decode("utf-8")
-    assert text.startswith("1\n00:00:00,000 --> 00:00:02,000\nfake 0\n") and "\r" not in text
-    assert text.count(" --> ") == 270
+    assert text.startswith("1\n00:00:00,000 --> ") and "fake 0" in text and "\r" not in text
+    # every ASR segment, now grouped into sentence cues (line breaks may fall inside "fake N")
+    assert len(re.findall(r"fake\s+\d+", text)) == 270
 
 
 def test_export_never_overwrites(tmp_path: Path, audio_9min: Path) -> None:
@@ -79,9 +81,10 @@ def test_export_never_overwrites(tmp_path: Path, audio_9min: Path) -> None:
     env = _env(_profiles(tmp_path, {}))
     job_id = _create(ws, env, audio_9min)
     assert cli(ws, env, "worker", "run", "--until-idle").returncode == 0
-    first = Path(json.loads(cli(ws, env, "export", job_id, "--json").stdout)["path"])
+    export = ["export", job_id, "--format", "srt", "--json"]
+    first = Path(json.loads(cli(ws, env, *export).stdout)["paths"][0])
     first.write_text("editado pelo usuário", encoding="utf-8")
-    second = Path(json.loads(cli(ws, env, "export", job_id, "--json").stdout)["path"])
+    second = Path(json.loads(cli(ws, env, *export).stdout)["paths"][0])
     assert second.name == "aula-longa-2.en.srt"
     assert first.read_text("utf-8") == "editado pelo usuário"
 

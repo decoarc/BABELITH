@@ -47,6 +47,9 @@ def create(
     mode: JobMode = typer.Option(JobMode.subtitles, "--mode", help="subtitles, audio ou full."),
     profile: str = typer.Option("fake", "--profile", help="Perfil em config/profiles."),
     idempotency_key: str | None = typer.Option(None, "--idempotency-key"),
+    glossary: str | None = typer.Option(
+        None, "--glossary", help="ID do glossário (padrão: o do perfil; 'none' desativa)."
+    ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """Cria um job (idempotente com --idempotency-key)."""
@@ -54,7 +57,7 @@ def create(
     try:
         registry = load_registry(app_ctx.engines_path)
         with app_ctx.session() as s:
-            req = JobRequest(media, source, target, mode, profile, idempotency_key)
+            req = JobRequest(media, source, target, mode, profile, idempotency_key, glossary)
             job, created = create_job(
                 s, req, app_ctx.profiles_dir, registry, app_ctx.settings,
                 models_root=app_ctx.ws.models_dir,

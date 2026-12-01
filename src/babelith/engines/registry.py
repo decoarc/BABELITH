@@ -60,7 +60,7 @@ def require_model(
     if spec.dir == "":
         return spec, None
     path = models_root / spec.dir if models_root is not None else None
-    if path is None or not (path / "model.bin").is_file():
+    if path is None or not (path / spec.marker).is_file():
         raise BabelithError(
             ErrorCode.MODEL_NOT_INSTALLED,
             f"pesos do modelo {model_id!r} ausentes em models/{spec.dir}: "

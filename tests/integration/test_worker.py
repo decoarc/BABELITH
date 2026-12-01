@@ -50,7 +50,7 @@ def import_and_create(ctx: AppContext, media_file: Path, n_jobs: int = 1) -> lis
         media_id = import_media(s, media_file, recursive=False).items[0].media_id
         assert media_id is not None
         for i in range(n_jobs):
-            req = JobRequest(media_id, "en", ["pt-BR", "en", "es"][i], JobMode.subtitles,
+            req = JobRequest(media_id, "en", ["pt-BR", "en", "zh-CN"][i], JobMode.subtitles,
                              "fake", None)  # fmt: skip
             ids.append(create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id)
     return ids
@@ -87,7 +87,7 @@ def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio:
     (job_id,) = import_and_create(ctx, video_with_audio)
     s = Worker(ctx).run(until_idle=True)
     # extract_audio, plan_chunks, asr chunk:0000, merge_transcript
-    assert s.tasks_succeeded == 4 and s.tasks_failed == 0
+    assert s.tasks_succeeded == 7 and s.tasks_failed == 0  # 4 até a transcrição + 3 do M3
     assert job_state(ctx, job_id) == "completed"
     asr = ASRResult.model_validate_json(output_path(ctx, job_id, "asr_chunk").read_text("utf-8"))
     assert asr.audio_duration_ms == pytest.approx(3000, abs=100)
@@ -104,9 +104,12 @@ def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Pa
     ids = import_and_create(ctx, video_with_audio, n_jobs=3)
     s = Worker(ctx).run(until_idle=True)
     assert all(job_state(ctx, j) == "completed" for j in ids)
-    assert len(events(ctx, "engine_started")) == 1
-    # 3 jobs idênticos até a transcrição: o 1º roda as 4 tasks, os outros 2 são cache hit
-    assert s.cache_hits == 8 and s.tasks_succeeded == 4
+    asr = [e for e in events(ctx, "engine_started")
+           if json.loads(e.payload_json)["engine_id"] == "fake_asr"]  # fmt: skip
+    assert len(asr) == 1
+    # 3 jobs idênticos até as sentenças: o 1º roda as 7 tasks; os outros 2 reaproveitam 5
+    # (cache hit) e só traduzem e montam as legendas do próprio idioma de destino
+    assert s.cache_hits == 10 and s.tasks_succeeded == 7 + 2 + 2
 
 
 @pytest.mark.ffmpeg

@@ -84,11 +84,12 @@ def test_status_reports_chunks_and_open_issues(tmp_path: Path) -> None:
     assert st["outputs"] == {}
 
 
-def test_export_before_transcript_is_conflict(tmp_path: Path) -> None:
+def test_export_before_subtitles_conflict(tmp_path: Path) -> None:
     ws, job_id = _job_with_issue(tmp_path)
-    code, out = _run(ws, "export", job_id, "--format", "srt")
-    assert code == 5 and "transcrição ainda não concluída" in out
-    code, out = _run(ws, "export", job_id, "--format", "vtt")
+    for fmt in ("srt", "vtt", "all"):
+        code, out = _run(ws, "export", job_id, "--format", fmt)
+        assert code == 5 and "legendas ainda não concluídas" in out
+    code, out = _run(ws, "export", job_id, "--format", "ass")
     assert code == 2 and "não suportado" in out
 
 
@@ -101,3 +102,12 @@ def test_cli_jobs_errors(tmp_path: Path) -> None:
     assert _run(ws, "jobs", "create", "--media", mid, "--target", "xx-yy-zz-ww")[0] == 2
     assert _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--mode", "nope")[0] == 2
     assert _run(ws, "jobs", "status", "job_nope")[0] == 2
+
+
+def test_create_with_unsupported_language_exit2(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "ja", "--target", "pt-BR")
+    assert code == 2 and "UNSUPPORTED_LANGUAGE" in out
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "en", "--target", "pt-BR",
+                     "--glossary", "none", "--json")  # fmt: skip
+    assert code == 0, out

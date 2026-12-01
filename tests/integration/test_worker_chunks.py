@@ -82,9 +82,11 @@ def chunk_result(ctx: AppContext, task_id: str) -> ASRResult:
         return ASRResult.model_validate_json(artifact_path(ctx.ws, art).read_text("utf-8"))
 
 
-def started(ctx: AppContext) -> list[JobEvent]:
+def started(ctx: AppContext, engine_id: str = "fake_asr") -> list[JobEvent]:
+    """ASR runtime starts (M3 jobs also start the translation runtime)."""
     with ctx.session() as s:
-        return list(s.scalars(select(JobEvent).where(JobEvent.event_type == "engine_started")))
+        rows = s.scalars(select(JobEvent).where(JobEvent.event_type == "engine_started"))
+        return [e for e in rows if json.loads(e.payload_json).get("engine_id") == engine_id]
 
 
 def test_fake_job_runs_all_chunks_in_order(tmp_path: Path, audio_9min: Path) -> None:
@@ -262,10 +264,13 @@ def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path
     with ctx.session() as s:
         job = s.get(Job, a)
         assert job is not None
-        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        req = JobRequest(job.media_id, "en", "zh-CN", JobMode.subtitles, "fake", None)
         b = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
     summary = Worker(ctx, poll_s=0.1).run(until_idle=True)
-    assert summary.tasks_succeeded == 0 and summary.cache_hits > 0
+    with ctx.session() as s:
+        own = [t for t in job_tasks(s, b) if t.stage in ("translate", "build_subtitles")]
+    # only the new target's translation and subtitles run; ASR → sentences are cache hits
+    assert summary.tasks_succeeded == len(own) and summary.cache_hits > 0
     assert [i.code for i in issues(ctx, b)] == ["ASR_SUSPECT_HALLUCINATION"]
     assert job_state(ctx, b) == "completed_with_warnings"
 
@@ -284,7 +289,7 @@ def test_cache_donor_missing_an_output_role_is_not_reused(tmp_path: Path, audio_
         s.delete(meta)
         job = s.get(Job, a)
         assert job is not None
-        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        req = JobRequest(job.media_id, "en", "zh-CN", JobMode.subtitles, "fake", None)
         b = create_job(s, req, ctx.profiles_dir, load_registry(ctx.engines_path), ctx.settings)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     assert job_state(ctx, b[0].id) == "completed"

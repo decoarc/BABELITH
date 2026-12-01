@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fixtures.db import make_media
@@ -46,10 +48,11 @@ def test_create_job_plans_dag(db_session: Session, registry: dict[str, EngineDes
     m = make_media(db_session)
     job, created = _create(db_session, registry, _req(m.id))
     assert created and job.target_locale == "pt-BR" and job.source_locale == "auto"
-    assert job.state == "queued" and job.desired_state == "active" and job.progress_total == 4
+    assert job.state == "queued" and job.desired_state == "active" and job.progress_total == 6
     tasks = job_tasks(db_session, job.id)
     assert [t.stage for t in tasks] == [
-        "extract_audio", "plan_chunks", "detect_language", "merge_transcript"
+        "extract_audio", "plan_chunks", "detect_language", "merge_transcript",
+        "segment_sentences", "build_subtitles",
     ]  # fmt: skip
     st = {t.stage: t for t in tasks}
     assert st["extract_audio"].state == "ready" and st["extract_audio"].engine_id == "ffmpeg"
@@ -82,7 +85,7 @@ def test_idempotency_conflict_creates_nothing(
         _create(db_session, registry, _req(m.id, "k1", target="en"))
     assert e.value.details["exit"] == 5
     assert db_session.scalar(select(func.count()).select_from(Job)) == 1
-    assert db_session.scalar(select(func.count()).select_from(Task)) == 4
+    assert db_session.scalar(select(func.count()).select_from(Task)) == 6
 
 
 def test_unregistered_engine_is_dependency_error(
@@ -120,7 +123,7 @@ def test_pause_resume_cancel_retry(
         pause_job(db_session, job.id)
     resume_job(db_session, job.id)
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
-    assert job.state == "queued" and set(st.values()) == {"pending"} and len(st) == 4
+    assert job.state == "queued" and set(st.values()) == {"pending"} and len(st) == 6
     with pytest.raises(JobConflict):
         retry_job(db_session, job.id)  # só job failed
     job.state = "failed"
@@ -150,17 +153,21 @@ def test_status_has_no_text(db_session: Session, registry: dict[str, EngineDescr
     m = make_media(db_session)
     job, _ = _create(db_session, registry, _req(m.id))
     st = job_status(db_session, job.id)
-    assert st["state"] == "queued" and st["progress"] == {"done": 0, "total": 4}
+    assert st["state"] == "queued" and st["progress"] == {"done": 0, "total": 6}
     assert [s["stage"] for s in st["tasks"]] == [
-        "extract_audio", "plan_chunks", "detect_language", "merge_transcript"
+        "extract_audio", "plan_chunks", "detect_language", "merge_transcript",
+        "segment_sentences", "build_subtitles",
     ]  # fmt: skip
     with pytest.raises(BabelithError):
         job_status(db_session, "job_nope")
 
 
-def _weights(root: Path, name: str = "large-v3") -> Path:
+def _weights(root: Path, name: str = "large-v3", hy: str | None = "hy-mt2-7b") -> Path:
     (root / name).mkdir(parents=True)
     (root / name / "model.bin").write_bytes(b"x")
+    if hy is not None:
+        (root / hy).mkdir(parents=True)
+        (root / hy / "config.json").write_text("{}")
     return root
 
 
@@ -185,7 +192,7 @@ def test_create_job_balanced_with_other_model_only_is_not_installed(
     assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
 
 
-def test_create_job_plans_m2_pipeline(
+def test_create_job_plans_m3_pipeline(
     db_session: Session, registry: dict[str, EngineDescriptor]
 ) -> None:
     m = make_media(db_session)
@@ -195,4 +202,77 @@ def test_create_job_plans_m2_pipeline(
         PROFILES, registry, Settings(),
     )  # fmt: skip
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
-    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending"}
+    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending",
+                  "segment_sentences": "pending", "build_subtitles": "pending"}  # fmt: skip
+
+
+def _zh(
+    m_id: str,
+    profile: str = "fake",
+    glossary: str | None = None,
+    source: str = "zh-CN",
+    target: str = "pt-BR",
+) -> JobRequest:
+    return JobRequest(m_id, source, target, JobMode.subtitles, profile, None, glossary)
+
+
+def _snap(job: Job) -> dict[str, Any]:
+    return json.loads(job.profile_snapshot_json)
+
+
+def test_unsupported_source_language_rejected(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    for req in (_zh(m.id, source="ja"), _zh(m.id, target="fr")):
+        with pytest.raises(BabelithError) as e:
+            _create(db_session, registry, req)
+        assert e.value.code is ErrorCode.UNSUPPORTED_LANGUAGE
+    assert db_session.scalar(select(func.count()).select_from(Job)) == 0
+
+
+def test_glossary_from_profile_in_snapshot(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _zh(m.id))
+    g = _snap(job)["glossary"]
+    assert g["id"] == "digital-painting-en-zh-ptbr" and g["version"] >= 1
+    assert len(g["content_hash"]) == 64 and g["locale"] == "pt-BR"
+    assert any(e["source"] == "线稿" for e in g["entries"])
+
+
+def test_glossary_override_and_none(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _zh(m.id, glossary="none"))
+    assert _snap(job)["glossary"] is None
+    job2, _ = _create(db_session, registry, _zh(m.id, glossary="digital-painting-en-zh-ptbr"))
+    assert _snap(job2)["glossary"]["id"] == "digital-painting-en-zh-ptbr"
+    assert job.request_hash != job2.request_hash
+    with pytest.raises(BabelithError) as e:
+        _create(db_session, registry, _zh(m.id, glossary="nope"))
+    assert e.value.code is ErrorCode.INVALID_INPUT
+
+
+def test_glossary_locale_mismatch_rejected(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    gid = "digital-painting-en-zh-ptbr"  # a pt-BR glossary
+    with pytest.raises(BabelithError) as e:
+        _create(db_session, registry, _zh(m.id, target="en", glossary=gid))
+    assert e.value.code is ErrorCode.INVALID_INPUT and "pt-BR" in e.value.message
+    job, _ = _create(db_session, registry, _zh(m.id, target="en"))  # profile default: skipped
+    assert job.target_locale == "en" and _snap(job)["glossary"] is None
+
+
+def test_balanced_requires_hy_mt2_weights(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    m = make_media(db_session)
+    with pytest.raises(BabelithError) as e:
+        create_job(db_session, _req(m.id, profile="balanced"), PROFILES, registry, Settings(),
+                   models_root=_weights(tmp_path, hy=None))  # fmt: skip
+    assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED

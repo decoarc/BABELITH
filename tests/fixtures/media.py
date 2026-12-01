@@ -88,3 +88,14 @@ def audio_9min(media_dir: Path) -> Path:
         "-c:a", "flac", str(out),
     )  # fmt: skip
     return out
+
+
+@pytest.fixture(scope="session")
+def audio_1min(media_dir: Path) -> Path:
+    """60 s tone: the fake ASR yields 30 contiguous "fake k" segments (~5 sentence units)."""
+    out = media_dir / "aula curta 明.mkv"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=60:sample_rate=16000",
+        "-c:a", "flac", str(out),
+    )  # fmt: skip
+    return out

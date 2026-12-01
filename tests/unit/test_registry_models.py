@@ -61,3 +61,30 @@ def test_profiles_carry_chunking_and_model() -> None:
     b = load_profile("balanced", REPO / "config" / "profiles").params["asr"]
     assert b["condition_on_previous_text"] is False and b["compute_type"] == "int8_float16"
     assert b["beam_size"] == 5 and b["vad_filter"] is True and b["batched"] is False
+
+
+def test_hy_mt2_registered_with_config_marker(tmp_path: Path) -> None:
+    hy = load_registry(ENGINES)["hy_mt2"]
+    assert hy.stage == "translate" and hy.gpu and hy.entry == "hy_engine.py"
+    assert hy.models["hy-mt2-7b"].marker == "config.json"
+    (tmp_path / "hy-mt2-7b").mkdir()
+    with pytest.raises(BabelithError) as e:
+        require_model(hy, "hy-mt2-7b", tmp_path)
+    assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
+    (tmp_path / "hy-mt2-7b" / "config.json").write_text("{}")
+    spec, path = require_model(hy, "hy-mt2-7b", tmp_path)
+    assert spec.model_revision == "9b0eb4e8f001def3e5ff6469a0ac96fdb39ec223"
+    assert path == tmp_path / "hy-mt2-7b"
+
+
+def test_profiles_carry_translate_sentences_subtitles() -> None:
+    from babelith.config.settings import load_profile
+
+    models = {"balanced": "hy-mt2-7b", "fast": "hy-mt2-1.8b", "fake": "fake"}
+    for name, model in models.items():
+        p = load_profile(name, REPO / "config" / "profiles")
+        assert p.params["translate"]["model"] == model
+        assert p.params["translate"]["seed"] == 1234
+        assert p.params["sentences"]["pause_ms"] == 700
+        assert p.params["subtitles"]["max_chars"] == 42
+        assert p.params["glossary"]["id"] == "digital-painting-en-zh-ptbr"

@@ -4,6 +4,7 @@ name: fast
 stages:
   extract_audio: ffmpeg
   asr: faster_whisper
+  translate: hy_mt2
 params:
   chunking:
     target_ms: 300000
@@ -19,3 +20,25 @@ params:
     beam_size: 5
     initial_prompt:
       zh: "以下是普通话的句子。"
+  sentences:
+    pause_ms: 700
+    min_ms: 1000
+    max_ms: 15000
+  translate:
+    model: hy-mt2-1.8b
+    quantization: none
+    batch_size: 8
+    max_new_tokens: 512
+    seed: 1234
+    prompt: default
+    units_per_task: 40
+  subtitles:
+    max_lines: 2
+    max_chars: 42
+    max_chars_cjk: 16
+    max_cps: 17
+    min_ms: 1000
+    max_ms: 7000
+    extend_ms: 1000
+  glossary:
+    id: digital-painting-en-zh-ptbr

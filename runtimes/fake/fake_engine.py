@@ -81,6 +81,9 @@ class FakeASR:
         while time.monotonic() - t0 < delay_s:
             progress(min(1.0, (time.monotonic() - t0) / delay_s), "fake")
             time.sleep(0.1)
+        return self._dispatch(payload)
+
+    def _dispatch(self, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get("kind") == "detect_language":
             return self._detect(payload)
         return self._transcribe(payload)

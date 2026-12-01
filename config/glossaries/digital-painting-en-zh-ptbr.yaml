@@ -1,5 +1,5 @@
 id: digital-painting-en-zh-ptbr
-version: 1
+version: 2
 locale: pt-BR
 entries:
   - source: gesture drawing
@@ -15,3 +15,15 @@ entries:
   - source: 色温
     source_locale: zh-CN
     preferred: temperatura de cor
+  - source: 线稿
+    source_locale: zh-CN
+    preferred: lineart (desenho de linhas)
+    notes: proposto no M3, revisar
+  - source: 立绘
+    source_locale: zh-CN
+    preferred: ilustração de personagem
+    notes: proposto no M3, revisar
+  - source: 故事版
+    source_locale: zh-CN
+    preferred: storyboard
+    notes: proposto no M3, revisar
