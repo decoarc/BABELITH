@@ -56,7 +56,10 @@ def upgrade() -> None:
         ),
         sa.PrimaryKeyConstraint("id", name=op.f("pk_review_issue")),
         sa.UniqueConstraint(
-            "job_id", "unit_key", "code", "start_ms",
+            "job_id",
+            "unit_key",
+            "code",
+            "start_ms",
             name=op.f("uq_review_issue_job_id_unit_key_code_start_ms"),
         ),  # fmt: skip
     )
