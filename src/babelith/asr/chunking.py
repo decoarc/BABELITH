@@ -40,7 +40,7 @@ class ChunkPlan:
     samples: tuple[Interval, ...]
     plan_hash: str
 
-    def _body(self) -> dict[str, Any]:
+    def body(self) -> dict[str, Any]:
         return {
             "schema_version": self.schema_version,
             "duration_ms": self.duration_ms,
@@ -58,7 +58,7 @@ class ChunkPlan:
         }
 
     def to_json(self) -> str:
-        return json.dumps({**self._body(), "plan_hash": self.plan_hash}, ensure_ascii=False)
+        return json.dumps({**self.body(), "plan_hash": self.plan_hash}, ensure_ascii=False)
 
     @classmethod
     def from_json(cls, text: str) -> ChunkPlan:
@@ -72,7 +72,7 @@ class ChunkPlan:
         plan = cls(int(d["schema_version"]), int(d["duration_ms"]),
                    {k: int(v) for k, v in cast(dict[str, Any], d["params"]).items()},
                    chunks, samples, str(d["plan_hash"]))  # fmt: skip
-        if _hash(plan._body()) != plan.plan_hash:
+        if _hash(plan.body()) != plan.plan_hash:
             raise ValueError("plan_hash não confere com o conteúdo do plano")
         return plan
 
@@ -136,7 +136,7 @@ def plan_chunks(
     params = {"target_ms": target_ms, "search_ms": search_ms, "overlap_ms": overlap_ms}
     samples = language_samples(duration_ms, sil)
     plan = ChunkPlan(PLAN_SCHEMA, duration_ms, params, tuple(chunks), samples, "")
-    return ChunkPlan(PLAN_SCHEMA, duration_ms, params, tuple(chunks), samples, _hash(plan._body()))
+    return ChunkPlan(PLAN_SCHEMA, duration_ms, params, tuple(chunks), samples, _hash(plan.body()))
 
 
 def _speech_regions(duration_ms: int, silences: Sequence[Interval]) -> list[Interval]:
