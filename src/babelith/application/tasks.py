@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
+from babelith.application.issues import has_open_blockers, has_open_warnings
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode, is_retryable
 from babelith.domain.ids import from_iso, new_id, to_iso, utcnow_iso
@@ -323,7 +324,13 @@ def update_job_completion(session: Session, job_id: str) -> None:
     elif job.state in _TERMINAL_JOB:
         pass
     elif tasks and all(t.state == TaskState.succeeded for t in tasks):
-        job.state = JobState.completed  # also from pausing/paused: nothing left to run
+        # also from pausing/paused: nothing left to run. Open issues decide the flavour.
+        if has_open_blockers(session, job_id):
+            job.state = JobState.needs_review
+        elif has_open_warnings(session, job_id):
+            job.state = JobState.completed_with_warnings
+        else:
+            job.state = JobState.completed
     elif not any(t.state in _OPEN_TASK for t in tasks) and any(
         t.state == TaskState.failed for t in tasks
     ):
