@@ -9,18 +9,23 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from babelith.asr.chunking import plan_chunks
-from babelith.asr.schema import ASRResult
+from babelith.asr.chunking import ChunkPlan, plan_chunks
+from babelith.asr.language import aggregate_language
+from babelith.asr.schema import (
+    LanguageDetectResult,
+    parse_sanitized,
+)
 from babelith.domain.errors import BabelithError, ErrorCode
-from babelith.engines.contracts import ASRRequest
+from babelith.engines.contracts import ASRChunkRequest, LanguageDetectRequest
 from babelith.engines.supervisor import EngineRuntime
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
     Artifact,
+    Chunk,
     Job,
     MediaAsset,
     Task,
@@ -55,6 +60,7 @@ class StageContext:
     inputs: dict[str, Path]
     params: dict[str, Any]
     runtime: EngineRuntime | None = None
+    chunk: Chunk | None = None
 
 
 @dataclass
@@ -122,27 +128,101 @@ def audio_meta(media: MediaAsset, wav: Path) -> dict[str, Any]:
     }
 
 
-def run_asr(ctx: StageContext) -> StageOutcome:
+def _runtime(ctx: StageContext) -> EngineRuntime:
     if ctx.runtime is None:
         raise BabelithError(ErrorCode.ENGINE_INCOMPATIBLE, "ASR exige um runtime de engine")
-    out = ctx.work_dir / "asr.json"
-    params = {k: v for k, v in ctx.params.items() if k != "behavior"}
-    req = ASRRequest(
-        schema_version=1, audio_path=str(ctx.inputs["audio_16k"]), locale=ctx.job.source_locale,
-        window_ms=None, params=params, output_path=str(out),
-    )  # fmt: skip
-    resp = ctx.runtime.request(req.model_dump())
+    return ctx.runtime
+
+
+def _engine_params(ctx: StageContext) -> dict[str, Any]:
+    return {k: v for k, v in ctx.params.items() if k != "behavior"}
+
+
+def _read_model[M: BaseModel](cls: type[M], path: Path, what: str) -> M:
     try:
-        result = ASRResult.model_validate_json(out.read_text("utf-8"))
+        return cls.model_validate_json(path.read_text("utf-8"))
+    except OSError as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"{what} ausente: {e}") from e
+    except ValidationError as e:
+        msg = f"{what} inválido: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+
+
+def asr_language(job: Job, inputs: dict[str, Path]) -> str | None:
+    """Language code for the ASR: the job's source locale, else the detected one, else None."""
+    if job.source_locale != "auto":
+        return job.source_locale.split("-")[0].lower()
+    det_path = inputs.get("language_detection")
+    if det_path is None:
+        return None
+    lang, _, _ = aggregate_language(
+        _read_model(LanguageDetectResult, det_path, "detecção de idioma")
+    )
+    return lang
+
+
+def chunk_of(session: Session, task: Task) -> Chunk:
+    chunk = session.scalar(select(Chunk).where(Chunk.task_id == task.id))
+    if chunk is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"task sem chunk: {task.unit_key}")
+    return chunk
+
+
+def run_asr_chunk(ctx: StageContext) -> StageOutcome:
+    rt = _runtime(ctx)
+    if ctx.chunk is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"task sem chunk: {ctx.task.unit_key}")
+    c = ctx.chunk
+    out = ctx.work_dir / "asr_chunk.json"
+    req = ASRChunkRequest(
+        schema_version=1, kind="transcribe", audio_path=str(ctx.inputs["audio_16k"]),
+        read_ms=(c.read_start_ms, c.read_end_ms), core_ms=(c.core_start_ms, c.core_end_ms),
+        language=asr_language(ctx.job, ctx.inputs), params=_engine_params(ctx),
+        output_path=str(out),
+    )  # fmt: skip
+    rt.request(req.model_dump(mode="json"))
+    try:
+        result, fixed = parse_sanitized(out.read_text("utf-8"))
     except OSError as e:
         raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída de ASR ausente: {e}") from e
-    except ValidationError as e:
-        raise BabelithError(
-            ErrorCode.INVALID_OUTPUT, f"saída de ASR inválida: {validation_summary(e)}"
-        ) from None
+    except (ValidationError, TypeError, ValueError) as e:
+        detail = validation_summary(e) if isinstance(e, ValidationError) else type(e).__name__
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída de ASR inválida: {detail}") from None
+    if result.window_ms != req.read_ms:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, "saída de ASR com janela diferente da pedida")
+    out.write_text(result.model_dump_json(), encoding="utf-8")
+    window_s = (c.read_end_ms - c.read_start_ms) / 1000
+    speech = sum(b - a for a, b in result.speech_ms or [])
     return StageOutcome(
-        [("asr", out, "asr_result", "json")],
-        {"segments": len(result.segments), "audio_duration_ms": resp.get("audio_duration_ms")},
+        [("asr_chunk", out, "asr_chunk", "json")],
+        {
+            "segments": len(result.segments),
+            "speech_ms_total": speech,
+            "infer_s": result.infer_s,
+            "rtf_chunk": round(result.infer_s / window_s, 4),
+            "sanitized": fixed,
+            "language": result.language_detected,
+        },  # fmt: skip
+    )
+
+
+def run_detect_language(ctx: StageContext) -> StageOutcome:
+    rt = _runtime(ctx)
+    try:
+        plan = ChunkPlan.from_json(ctx.inputs["chunk_plan"].read_text("utf-8"))
+    except (OSError, ValueError, KeyError) as e:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"plano de chunks ilegível: {e}") from e
+    out = ctx.work_dir / "language_detection.json"
+    req = LanguageDetectRequest(
+        schema_version=1, kind="detect_language", audio_path=str(ctx.inputs["audio_16k"]),
+        samples_ms=list(plan.samples), output_path=str(out),
+    )  # fmt: skip
+    rt.request(req.model_dump(mode="json"))
+    det = _read_model(LanguageDetectResult, out, "detecção de idioma")
+    lang, share, uncertain = aggregate_language(det)
+    return StageOutcome(
+        [("language_detection", out, "language_detection", "json")],
+        {"samples": len(det.samples), "language": lang, "share": share, "uncertain": uncertain},
     )
 
 
@@ -175,5 +255,6 @@ def run_plan_chunks(ctx: StageContext) -> StageOutcome:
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "extract_audio": run_extract_audio,
     "plan_chunks": run_plan_chunks,
-    "asr": run_asr,
+    "detect_language": run_detect_language,
+    "asr": run_asr_chunk,
 }

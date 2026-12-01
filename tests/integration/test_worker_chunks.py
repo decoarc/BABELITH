@@ -1,0 +1,148 @@
+"""M2 worker behaviour with the fake ASR runtime: chunks, VAD silence, language, batching."""
+
+import json
+import shutil
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml
+from sqlalchemy import select
+
+from babelith.application.context import AppContext, open_context
+from babelith.application.importing import import_media
+from babelith.application.jobs import JobRequest, create_job, job_tasks
+from babelith.application.worker import Worker
+from babelith.asr.schema import ASRResult
+from babelith.domain.states import JobMode
+from babelith.engines.registry import load_registry
+from babelith.infrastructure.artifacts import artifact_path
+from babelith.infrastructure.db.models import Artifact, JobEvent, Task, TaskAttempt, TaskOutput
+
+REPO = Path(__file__).resolve().parents[2]
+pytestmark = pytest.mark.ffmpeg
+
+
+def make_ctx(tmp: Path, behavior: dict[str, Any] | None = None) -> AppContext:
+    d = tmp / "profiles"
+    d.mkdir(exist_ok=True)
+    base = yaml.safe_load((REPO / "config" / "profiles" / "fake.yaml").read_text("utf-8"))
+    base["params"]["chunking"]["target_ms"] = 180_000
+    for name, model in (("fake", "fake"), ("fake_b", "fake-b")):
+        prof = json.loads(json.dumps(base))
+        prof["name"] = name
+        prof["params"]["asr"] = {"model": model, "behavior": behavior or {}}
+        (d / f"{name}.yaml").write_text(yaml.safe_dump(prof, allow_unicode=True), "utf-8")
+    ctx = open_context(tmp / "ws 明 ação", profiles_dir=d)
+    ex = ctx.settings.execution
+    ex.engine_heartbeat_seconds, ex.engine_stall_timeout_seconds, ex.min_free_disk_mb = 0.5, 30, 0
+    return ctx
+
+
+def create(ctx: AppContext, media: Path, source: str = "en", profile: str = "fake") -> str:
+    reg = load_registry(ctx.engines_path)
+    with ctx.session() as s:
+        items = import_media(s, media, recursive=False).items
+        mid = items[0].media_id
+        assert mid is not None
+        req = JobRequest(mid, source, "pt-BR", JobMode.subtitles, profile, None)
+        return create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
+
+
+def asr_tasks(ctx: AppContext, job_id: str) -> list[Task]:
+    with ctx.session() as s:
+        tasks = [t for t in job_tasks(s, job_id) if t.stage == "asr"]
+    return sorted(tasks, key=lambda t: t.unit_key)
+
+
+def first_attempt(ctx: AppContext, task_id: str) -> TaskAttempt:
+    with ctx.session() as s:
+        q = select(TaskAttempt).where(TaskAttempt.task_id == task_id)
+        att = s.scalars(q.order_by(TaskAttempt.attempt_no)).first()
+    assert att is not None
+    return att
+
+
+def chunk_result(ctx: AppContext, task_id: str) -> ASRResult:
+    with ctx.session() as s:
+        out = s.scalars(select(TaskOutput).where(TaskOutput.task_id == task_id)).one()
+        art = s.get(Artifact, out.artifact_id)
+        assert art is not None
+        return ASRResult.model_validate_json(artifact_path(ctx.ws, art).read_text("utf-8"))
+
+
+def started(ctx: AppContext) -> list[JobEvent]:
+    with ctx.session() as s:
+        return list(s.scalars(select(JobEvent).where(JobEvent.event_type == "engine_started")))
+
+
+def test_fake_job_runs_all_chunks_in_order(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    asr = asr_tasks(ctx, job_id)
+    assert [t.unit_key for t in asr] == ["chunk:0000", "chunk:0001", "chunk:0002"]
+    assert all(t.state == "succeeded" and t.attempt_count == 1 for t in asr)
+    starts = [first_attempt(ctx, t.id).started_at for t in asr]
+    assert starts == sorted(starts)
+    assert len(started(ctx)) == 1
+    r1 = chunk_result(ctx, asr[1].id)
+    assert r1.window_ms == (178_000, 362_000)  # forced boundaries read 2 s of context
+    assert all(s.start_ms >= 178_000 and s.end_ms <= 362_000 for s in r1.segments)
+
+
+def test_silent_chunk_is_valid_empty(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"silent_ms": [[170_000, 370_000]]})
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    asr = asr_tasks(ctx, job_id)
+    assert asr[1].state == "succeeded"
+    r = chunk_result(ctx, asr[1].id)
+    assert r.segments == [] and r.speech_ms == []
+
+
+def test_out_of_window_segment_is_sanitized_not_failed(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 100_000, "kind": "out_of_window"}]})
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    t0 = asr_tasks(ctx, job_id)[0]
+    assert t0.state == "succeeded"
+    assert max(s.end_ms for s in chunk_result(ctx, t0.id).segments) <= 182_000
+    with ctx.session() as s:
+        att = s.scalars(select(TaskAttempt).where(TaskAttempt.task_id == t0.id)).one()
+        assert json.loads(att.metrics_json)["sanitized"] == 1
+
+
+def test_auto_locale_runs_detect_language_first(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"detect": [{"language": "zh", "probability": 0.9}] * 5})
+    job_id = create(ctx, audio_9min, source="auto")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        det = next(t for t in job_tasks(s, job_id) if t.stage == "detect_language")
+    assert det.state == "succeeded"
+    asr = asr_tasks(ctx, job_id)
+    assert first_attempt(ctx, det.id).started_at <= first_attempt(ctx, asr[0].id).started_at
+    assert chunk_result(ctx, asr[0].id).language_detected == "zh"
+    assert len(started(ctx)) == 1  # detect + all chunks share one loaded runtime
+
+
+def test_occupancy_deadline_does_not_reload_when_no_other_engine(
+    tmp_path: Path, audio_9min: Path
+) -> None:
+    ctx = make_ctx(tmp_path)
+    ctx.settings.execution.stage_max_occupancy_minutes = 1e-6
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert all(t.state == "succeeded" for t in asr_tasks(ctx, job_id))
+    assert len(started(ctx)) == 1
+
+
+def test_different_models_load_separately(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    a = create(ctx, audio_9min, profile="fake")
+    copy = tmp_path / "cópia.mkv"
+    shutil.copy(audio_9min, copy)
+    b = create(ctx, copy, profile="fake_b")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert all(t.state == "succeeded" for j in (a, b) for t in asr_tasks(ctx, j))
+    assert len(started(ctx)) == 2

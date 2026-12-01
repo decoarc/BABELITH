@@ -3,7 +3,7 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from babelith.asr.schema import ASRResult
+from babelith.asr.schema import ASRResult, ASRSegment
 
 BASE: dict[str, Any] = {
     "schema_version": 1,
@@ -66,3 +66,79 @@ def test_words_roundtrip():
     r = ASRResult.model_validate({**BASE, "timing_granularity": "word", "segments": [s]})
     words = r.segments[0].words
     assert words is not None and words[0].probability is None
+
+
+def test_segment_outside_window_rejected_by_schema():
+    with pytest.raises(ValidationError):
+        ASRResult.model_validate({**BASE, "window_ms": (2000, 6000), "segments": [seg(5500, 6700)]})
+    with pytest.raises(ValidationError):
+        ASRResult.model_validate({**BASE, "window_ms": (2000, 6000), "segments": [seg(1000, 2500)]})
+
+
+def test_windowed_result_uses_absolute_times():
+    r = ASRResult.model_validate(
+        {
+            **BASE,
+            "window_ms": (2000, 6000),
+            "speech_ms": [(2000, 5000)],
+            "segments": [seg(2100, 4000)],
+        }  # fmt: skip
+    )
+    assert r.window_ms == (2000, 6000) and r.speech_ms == [(2000, 5000)]
+
+
+def test_sanitize_clamps_and_counts():
+    from babelith.asr.schema import sanitize_segments
+
+    raw = ASRResult.model_construct(
+        **{**BASE, "window_ms": (2000, 6000), "speech_ms": None},
+        segments=[
+            ASRSegment(**seg(5500, 6700)),
+            ASRSegment(**seg(1000, 2500)),
+            ASRSegment(**seg(3000, 3000)),
+            ASRSegment(**seg(2500, 2900)),
+        ],  # fmt: skip
+    )
+    clean, fixed = sanitize_segments(raw)
+    assert fixed == 3  # two clamped, one zero-length dropped
+    assert [(s.start_ms, s.end_ms) for s in clean.segments] == [
+        (2000, 2500), (2500, 2900), (5500, 6000)
+    ]  # fmt: skip
+    ASRResult.model_validate(clean.model_dump())  # now passes the strict contract
+
+
+def test_sanitize_drops_segment_fully_outside_window():
+    from babelith.asr.schema import sanitize_segments
+
+    raw = ASRResult.model_construct(
+        **{**BASE, "window_ms": (2000, 6000), "speech_ms": None},
+        segments=[ASRSegment(**seg(7000, 8000))],
+    )
+    clean, fixed = sanitize_segments(raw)
+    assert clean.segments == [] and fixed == 1
+
+
+def test_empty_windowed_result_valid():
+    r = ASRResult.model_validate(
+        {**BASE, "window_ms": (0, 300_000), "speech_ms": [], "segments": []}
+    )
+    assert r.segments == [] and r.speech_ms == []
+
+
+def test_language_detect_result():
+    from babelith.asr.schema import LanguageDetectResult
+
+    r = LanguageDetectResult.model_validate(
+        {
+            "schema_version": 1,
+            "samples": [{"window_ms": (0, 30000), "language": "zh", "probability": 0.9}],
+        }  # fmt: skip
+    )
+    assert r.samples[0].language == "zh"
+    with pytest.raises(ValidationError):
+        LanguageDetectResult.model_validate(
+            {
+                "schema_version": 1,
+                "samples": [{"window_ms": (0, 1), "language": "zh", "probability": 1.5}],
+            }  # fmt: skip
+        )

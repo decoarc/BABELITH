@@ -26,3 +26,11 @@ def test_fingerprint_changes_with_semantics() -> None:
     assert base == task_fingerprint(
         "asr", DESC.model_copy(update={"status": "validated"}), {"audio_16k": "aa"}, {"beam": 5}
     )
+
+
+def test_model_override_changes_fingerprint() -> None:
+    base = task_fingerprint("asr", DESC, {"a": "1"}, {})
+    assert task_fingerprint("asr", DESC, {"a": "1"}, {}, model=("fake", "0")) == base
+    other = task_fingerprint("asr", DESC, {"a": "1"}, {}, model=("large-v3", "edaa"))
+    assert other != base
+    assert other != task_fingerprint("asr", DESC, {"a": "1"}, {}, model=("large-v3", "ffff"))

@@ -3,9 +3,9 @@ from typing import Any
 
 import pytest
 
-from babelith.application.stages import StageContext, run_asr
+from babelith.application.stages import StageContext, run_asr_chunk
 from babelith.domain.errors import BabelithError, ErrorCode
-from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.infrastructure.db.models import Chunk, Job, MediaAsset, Task
 from babelith.infrastructure.workspace import Workspace
 
 
@@ -27,8 +27,9 @@ def test_invalid_asr_output_error_has_no_lesson_text(tmp_path: Path) -> None:
         ws=Workspace(tmp_path), media=MediaAsset(), job=Job(source_locale="auto"), task=Task(),
         work_dir=tmp_path, inputs={"audio_16k": tmp_path / "a.wav"}, params={},
         runtime=_Runtime(tmp_path),  # type: ignore[arg-type]
+        chunk=Chunk(core_start_ms=0, core_end_ms=1000, read_start_ms=0, read_end_ms=1000),
     )  # fmt: skip
     with pytest.raises(BabelithError) as e:
-        run_asr(ctx)
+        run_asr_chunk(ctx)
     assert e.value.code is ErrorCode.INVALID_OUTPUT
     assert "segredo" not in e.value.message and "missing" in e.value.message

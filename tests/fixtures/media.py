@@ -77,3 +77,14 @@ def video_delayed_audio(media_dir: Path) -> Path:
         str(out),
     )  # fmt: skip
     return out
+
+
+@pytest.fixture(scope="session")
+def audio_9min(media_dir: Path) -> Path:
+    """9 min audio-only lesson stand-in (tone, no silence): 3 forced chunks at target 180 s."""
+    out = media_dir / "aula longa 明.mkv"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=540:sample_rate=16000",
+        "-c:a", "flac", str(out),
+    )  # fmt: skip
+    return out

@@ -24,7 +24,7 @@ from babelith.application.context import AppContext
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
 from babelith.application.planning import stage_params
-from babelith.application.stages import STAGE_EXECUTORS, StageContext, stage_inputs
+from babelith.application.stages import STAGE_EXECUTORS, StageContext, chunk_of, stage_inputs
 from babelith.application.tasks import (
     Claim,
     RecoveryReport,
@@ -331,9 +331,17 @@ class Worker:
             params = stage_params(snap, task.stage)
             ins = stage_inputs(s, ws, task)
             hashes = {k: sha for k, (_, sha) in ins.items()} or {"source": media.sha256}
+            chunk = None
             if task.stage == "asr":
+                chunk = chunk_of(s, task)
                 hashes["locale"] = job.source_locale
-            fp = task_fingerprint(task.stage, desc, hashes, params)
+                hashes["chunk"] = (f"{chunk.core_start_ms}-{chunk.core_end_ms}/"
+                                   f"{chunk.read_start_ms}-{chunk.read_end_ms}")  # fmt: skip
+            model = snap.get("models", {}).get(desc.stage)
+            fp = task_fingerprint(
+                task.stage, desc, hashes, params,
+                model=(model["model_id"], model["model_revision"]) if model else None,
+            )  # fmt: skip
             if try_cache_hit(s, ws, claim, fp):
                 self._cache_hits += 1
                 return runtime
@@ -347,7 +355,8 @@ class Worker:
             if desc.kind == "runtime" and holder[0] is None:
                 holder[0] = self._start_runtime(desc, job)
             ctx = StageContext(ws, media, job, task, claim.work_dir,
-                               {k: p for k, (p, _) in ins.items()}, params, holder[0])  # fmt: skip
+                               {k: p for k, (p, _) in ins.items()}, params, holder[0],
+                               chunk)  # fmt: skip
             t0 = time.perf_counter()
             executor = STAGE_EXECUTORS.get(task.stage)
             if executor is None:

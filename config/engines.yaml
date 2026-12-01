@@ -34,6 +34,7 @@ engines:
     status: validated
     models:
       fake: {model_id: fake, model_revision: "0", dir: "", license_status: ok}
+      fake-b: {model_id: fake-b, model_revision: "0", dir: "", license_status: ok}
   faster_whisper:
     engine_id: faster_whisper
     engine_version: "1.2.1"

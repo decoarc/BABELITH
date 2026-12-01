@@ -129,7 +129,6 @@ def test_source_changed_after_import_fails_with_invalid_input(
         assert t["asr"].state == "blocked"
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"delay_ms": 20_000})
