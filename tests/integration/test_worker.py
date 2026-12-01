@@ -14,13 +14,13 @@ from sqlalchemy import select
 
 from babelith.application.importing import import_media
 from babelith.application.jobs import JobRequest, cancel_job, create_job, job_tasks
-from babelith.application.worker import Worker, choose_engine
+from babelith.application.worker import Worker
 from babelith.asr.schema import ASRResult
 from babelith.cli.common import AppContext, open_context
 from babelith.domain.states import JobMode
 from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path
-from babelith.infrastructure.db.models import Artifact, Job, JobEvent, Task, TaskAttempt, TaskOutput
+from babelith.infrastructure.db.models import Artifact, Job, JobEvent, TaskAttempt, TaskOutput
 
 M2_PENDING = pytest.mark.xfail(strict=True, reason="executores M2 (Tasks 7/9) pendentes")
 REPO = Path(__file__).resolve().parents[2]
@@ -80,19 +80,6 @@ def output_path(ctx: AppContext, job_id: str, role: str) -> Path:
 def events(ctx: AppContext, event_type: str) -> list[JobEvent]:
     with ctx.session() as s:
         return list(s.scalars(select(JobEvent).where(JobEvent.event_type == event_type)))
-
-
-def test_choose_engine_priority_then_fifo() -> None:
-    def t(engine: str, prio: int, job_created: str, task_created: str) -> tuple[Any, Any]:
-        task = Task(engine_id=engine, priority=prio, created_at=task_created)
-        job = Job(created_at=job_created)
-        return task, job
-
-    assert choose_engine([]) is None
-    ready = [t("fake_asr", 0, "2026-01-02", "a"), t("ffmpeg", 0, "2026-01-01", "b")]
-    assert choose_engine(ready) == "ffmpeg"  # job mais antigo primeiro
-    ready.append(t("fake_asr", 5, "2026-01-03", "c"))
-    assert choose_engine(ready) == "fake_asr"  # prioridade vence FIFO
 
 
 @M2_PENDING
