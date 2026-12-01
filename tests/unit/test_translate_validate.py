@@ -74,3 +74,33 @@ def test_ids_mismatch_reports_missing_extra_duplicate() -> None:
     assert validate_batch_ids(["a", "b", "c"], ["a", "a", "x"]) == [
         "missing:b", "missing:c", "extra:x", "duplicate:a"
     ]  # fmt: skip
+
+
+# ---------------------------------------------------------------- final-review fixes
+def test_echo_of_source_is_retry() -> None:
+    src = "We use the brush to paint the light side."
+    v = _v(src, src)
+    assert not v.ok and v.retry and "UNTRANSLATED" in v.codes
+    v = _v(src, "We use the brush, to paint the LIGHT side!", tl="zh-CN")
+    assert not v.ok and v.retry and "UNTRANSLATED" in v.codes
+    v = _v(src, "We use the brush to paint the light side area here.", tl="zh-CN")
+    assert v.retry and "WRONG_SCRIPT" in v.codes  # a CJK target must contain CJK
+    assert _v("OK", "OK").ok  # too short to call an echo
+    assert _v("Photoshop", "Photoshop").ok
+
+
+def test_doubled_translation_is_retry() -> None:
+    pt = "Pinte primeiro a luz principal da cena."
+    v = _v("Paint the main light of the scene first.", f"{pt} {pt}")
+    assert not v.ok and v.retry and "DUPLICATED" in v.codes
+    v = _v("先画场景的主光源。", f"{pt}{pt}", sl="zh-CN")
+    assert v.retry and "DUPLICATED" in v.codes
+    ok = _v("Okay, okay, okay.", "Tudo bem, tudo bem, tudo bem.")
+    assert ok.ok  # the source repeats as much as the output
+
+
+def test_legitimate_sentences_are_not_explanations() -> None:
+    assert _v("这是图层面板。", "Here's the layers panel.", sl="zh-CN", tl="en").ok
+    assert _v("Translating this term is hard.", "A tradução deste termo é complicada.").ok
+    assert _v("Translation matters.", "翻译很重要。", tl="zh-CN").ok
+    assert _v("Paint the light.", "翻译：Pinte a luz.").codes == ["EXPLANATION"]

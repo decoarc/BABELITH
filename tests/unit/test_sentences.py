@@ -1,6 +1,6 @@
 import random
 
-from babelith.text.sentences import SentenceInput, segment_sentences
+from babelith.text.sentences import SentenceInput, join_texts, segment_sentences
 
 
 def seg(i: int, start: int, end: int, text: str) -> SentenceInput:
@@ -66,9 +66,11 @@ def test_invariant_concat_equals_input() -> None:
             text = " ".join(rng.choice(words) for _ in range(rng.randint(1, 6)))
             segs.append(seg(i, t, t + dur, text))
             t += dur
-        for locale, joiner in (("zh-CN", ""), ("en", " ")):
+        for locale, cjk in (("zh-CN", True), ("en", False)):
             units = segment_sentences(segs, locale)
-            assert joiner.join(u.text for u in units) == joiner.join(x.text.strip() for x in segs)
+            assert join_texts([u.text for u in units], cjk) == join_texts(
+                [x.text for x in segs], cjk
+            )
             ids = [i for u in units for i in u.segment_ids]
             assert ids == [x.segment_id for x in segs]
             assert all(u.end_ms - u.start_ms <= 15_000 or len(u.segment_ids) == 1 for u in units)
@@ -87,3 +89,12 @@ def test_every_segment_used_exactly_once() -> None:
 
 def test_empty_input() -> None:
     assert segment_sentences([], "en") == []
+
+
+def test_mixed_script_join_keeps_latin_words_apart() -> None:
+    segs = [seg(0, 0, 2000, "我们打开Photoshop"), seg(1, 2050, 4000, "CC然后新建一个图层"),
+            seg(2, 4050, 6000, "click the"), seg(3, 6050, 8000, "button 就可以了。")]  # fmt: skip
+    (u,) = segment_sentences(segs, "zh-CN")
+    assert u.text == "我们打开Photoshop CC然后新建一个图层click the button 就可以了。"
+    assert segment_sentences([seg(0, 0, 2000, "先画"), seg(1, 2050, 4000, "线稿再上色")],
+                             "zh-CN")[0].text == "先画线稿再上色"  # fmt: skip

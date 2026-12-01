@@ -63,7 +63,8 @@ foreach ($sample in $samples) {
     & uv run --frozen python scripts/m3/gate_report.py $jobId --second-job $job2 --exports $exports --workspace $Workspace
     $codes += $LASTEXITCODE
     & uv run --frozen python scripts/m3/review_sheet.py $jobId --workspace $Workspace
-    Invoke-Babelith @("jobs", "issues", $jobId) | Out-Host
+    $iss = Invoke-Babelith @("jobs", "issues", $jobId, "--json") | ConvertFrom-Json
+    $iss | Group-Object code | ForEach-Object { Write-Host "issues $($_.Name): $($_.Count)" }  # counts only: no lesson text in the log
 }
 Stop-Transcript | Out-Null
 if ($codes | Where-Object { $_ -ne 0 }) { exit 1 }

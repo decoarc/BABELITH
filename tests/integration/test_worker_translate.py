@@ -336,3 +336,25 @@ def test_m3_gate_snapshot_of_a_real_fake_job(tmp_path: Path, audio_1min: Path) -
     checks = evaluate_m3_gate(snap)
     assert all(checks.values()), checks
     assert sum(1 for t in snap["translations"] if t["translated_text"] is None) == 1
+
+
+@pytest.mark.parametrize(
+    ("stage", "const"),
+    [("segment_sentences", "SENTENCES_ALGO_VERSION"), ("translate", "TRANSLATE_ALGO_VERSION"),
+     ("build_subtitles", "CUES_ALGO_VERSION")],
+)  # fmt: skip
+def test_algorithm_version_invalidates_cache(
+    tmp_path: Path, audio_1min: Path, monkeypatch: pytest.MonkeyPatch, stage: str, const: str
+) -> None:
+    import babelith.application.stages as stages
+
+    ctx = make_ctx(tmp_path)
+    create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    monkeypatch.setattr(stages, const, getattr(stages, const) + 1)
+    j2 = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        for t in tasks(ctx, j2, stage):
+            atts = s.scalars(select(TaskAttempt).where(TaskAttempt.task_id == t.id)).all()
+            assert not any(json.loads(a.metrics_json or "{}").get("cache_hit") for a in atts)

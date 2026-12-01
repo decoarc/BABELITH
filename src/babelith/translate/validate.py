@@ -15,7 +15,9 @@ from dataclasses import dataclass, field
 from babelith.glossary import Glossary
 from babelith.quality.checks import check_translation
 
-RETRY_CODES = ("EMPTY", "WRONG_SCRIPT", "LENGTH_RATIO", "EXPLANATION")
+RETRY_CODES = (
+    "EMPTY", "WRONG_SCRIPT", "UNTRANSLATED", "LENGTH_RATIO", "DUPLICATED", "EXPLANATION",
+)  # fmt: skip
 WARNING_CODES = ("NUMBER_MISSING", "NUMBER_ADDED", "GLOSSARY_MISSING")
 
 _CJK = re.compile(r"[぀-ヿ㐀-䶿一-鿿豈-﫿가-힯]")
@@ -23,10 +25,18 @@ _CJK_LANGS = ("zh", "ja", "ko")
 WRONG_SCRIPT_SHARE = 0.2
 MIN_SOURCE_CHARS = 5  # denominator floor: very short sources are not penalized
 _RATIO_RANGES = {"cjk_source": (0.5, 8.0), "cjk_target": (0.125, 2.0), "default": (0.2, 4.0)}
-_EXPLANATION_PREFIXES = (
-    "here is", "here's", "translation:", "translated text", "the translation",
-    "tradução:", "a tradução", "segue a tradução", "texto traduzido", "翻译", "译文",
-)  # fmt: skip
+# a label ending in a colon before the text ("Here is the translation:", "Tradução:", "译文：")
+_EXPLANATION = re.compile(
+    r"^\s*(?:(?:here\s+is|here's|this\s+is)\s+)?(?:the\s+|a\s+)?"
+    r"(?:translation|translated\s+text|tradução|texto\s+traduzido|segue\s+a\s+tradução"
+    r"|翻译|译文)\s*[:：]",
+    re.IGNORECASE,
+)
+_TOKEN = re.compile(r"\w+")
+MIN_ECHO_WORDS = 3
+MIN_ECHO_CJK = 4
+MIN_PERIOD = 3  # tokens in the repeated chunk
+PERIOD_MATCH = 0.9
 
 
 @dataclass(frozen=True)
@@ -61,10 +71,43 @@ def _ratio_range(source_locale: str, target_locale: str) -> tuple[float, float]:
 
 
 def _is_explanation(source: str, translated: str) -> bool:
-    head = translated.strip().lower()
-    if head.startswith(_EXPLANATION_PREFIXES):
+    if _EXPLANATION.match(translated) and not _EXPLANATION.match(source):
         return True
     return "\n" in translated.strip() and "\n" not in source.strip()
+
+
+def _tokens(text: str) -> list[str]:
+    """Words, with every CJK character as its own token (casefolded)."""
+    out: list[str] = []
+    for w in _TOKEN.findall(text.casefold()):
+        if _CJK.search(w):
+            out += [c for c in w]
+        else:
+            out.append(w)
+    return out
+
+
+def _is_echo(source: str, translated: str) -> bool:
+    src = _tokens(source)
+    long_enough = (
+        sum(1 for t in src if not _CJK.match(t)) >= MIN_ECHO_WORDS
+        or sum(1 for t in src if _CJK.match(t)) >= MIN_ECHO_CJK
+    )
+    return long_enough and src == _tokens(translated)
+
+
+def _periodic(tokens: list[str]) -> bool:
+    """The token sequence is a chunk of ≥ MIN_PERIOD tokens repeated (nearly) ≥ 2 times."""
+    n = len(tokens)
+    for p in range(MIN_PERIOD, n // 2 + 1):
+        same = sum(1 for i in range(n - p) if tokens[i] == tokens[i + p])
+        if same / (n - p) >= PERIOD_MATCH:
+            return True
+    return False
+
+
+def _is_duplicated(source: str, translated: str) -> bool:
+    return _periodic(_tokens(translated)) and not _periodic(_tokens(source))
 
 
 def validate_unit(
@@ -78,16 +121,24 @@ def validate_unit(
         return UnitVerdict(False, True, ["EMPTY"], "EMPTY")
     retry: list[str] = []
     details: list[str] = []
-    if _lang(target_locale) not in _CJK_LANGS:
-        share = _cjk_share(translated)
-        if share > WRONG_SCRIPT_SHARE:
-            retry.append("WRONG_SCRIPT")
-            details.append(f"WRONG_SCRIPT: {share:.0%} CJK")
+    share = _cjk_share(translated)
+    cjk_target = _lang(target_locale) in _CJK_LANGS
+    if (not cjk_target and share > WRONG_SCRIPT_SHARE) or (
+        cjk_target and _lang(source_locale) not in _CJK_LANGS and share < WRONG_SCRIPT_SHARE
+    ):
+        retry.append("WRONG_SCRIPT")
+        details.append(f"WRONG_SCRIPT: {share:.0%} CJK")
+    if _is_echo(source, translated):
+        retry.append("UNTRANSLATED")
+        details.append("UNTRANSLATED")
     lo, hi = _ratio_range(source_locale, target_locale)
     ratio = _chars(translated) / max(_chars(source), MIN_SOURCE_CHARS)
     if not lo <= ratio <= hi:
         retry.append("LENGTH_RATIO")
         details.append(f"LENGTH_RATIO: {ratio:.2f} fora de [{lo}, {hi}]")
+    if _is_duplicated(source, translated):
+        retry.append("DUPLICATED")
+        details.append("DUPLICATED")
     if _is_explanation(source, translated):
         retry.append("EXPLANATION")
         details.append("EXPLANATION")

@@ -14,7 +14,7 @@
 |---|---|---|
 | Sentenças sem perda nem duplicação | PASS (automatizado) | `test_sentences.py::test_invariant_concat_equals_input` (200 sementes, EN e ZH), check `no_loss_in_sentences` |
 | Tradução por lotes com checkpoint e um load por estágio | PASS (fake) | `test_worker_translate.py` (um load de `fake_mt`; kill no meio da tradução sem refazer lote), `test_m3_cli_e2e.py::test_kill_mid_translation_no_batch_repeated` (dois kills pela CLI) |
-| Saída que não é tradução nunca vira texto silencioso | PASS (fake) | `test_translate_validate.py` (vazio, alfabeto errado, duplicação, explicação → retry); `test_worker_translate.py` (retry sem issue; falha persistente → `TRANSLATION_MISSING` blocker, job `needs_review`, unidade fora do SRT de destino) |
+| Saída que não é tradução nunca vira texto silencioso | PASS (fake) | `test_translate_validate.py` (vazio, alfabeto errado, cópia da origem, repetição, explicação → retry); `test_worker_translate.py` (retry sem issue; falha persistente → `TRANSLATION_MISSING` blocker, job `needs_review`, unidade fora do SRT de destino) |
 | Números e glossário verificados | PASS (automatizado) / NOT_RUN (humano) | aviso `TRANSLATION_CHECK`, check `no_unflagged_number_or_glossary_violation`; a revisão humana usa `scripts/m3/review_sheet.py` |
 | Cues legíveis dentro das janelas | PASS (automatizado) | `test_cues.py` (unidade longa em várias cues, extensão sem sobrepor, CJK sem partir grafema, palavra longa inteira), `test_target_srt_cues_within_unit_windows` |
 | Troca de destino reaproveita o ASR | PASS (fake) | `test_change_target_reuses_asr_and_sentences`, `test_new_target_job_does_not_rerun_asr` |
@@ -26,7 +26,7 @@
 
 | Comando | Resultado |
 |---|---|
-| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **476 passed, 2 skipped**: symlink sem privilégio; `test_hy_runtime.py` sem `BABELITH_GPU_TESTS=1` |
+| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **484 passed, 2 skipped**: symlink sem privilégio; `test_hy_runtime.py` sem `BABELITH_GPU_TESTS=1` |
 | `uv run ruff check` / `ruff format --check` / `pyright` | exit 0 / exit 0 / 0 errors |
 
 ## Decisões

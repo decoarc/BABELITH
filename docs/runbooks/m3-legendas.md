@@ -51,7 +51,7 @@ uv run babelith export <job_id>                 # SRT + VTT, original e PT-BR
 
 | Código | Severidade | Significa | O que fazer |
 |---|---|---|---|
-| `TRANSLATION_MISSING` | blocker | O modelo não devolveu tradução válida após 2 novas tentativas (saída vazia, ainda em chinês, duplicada ou com explicação). A sentença **ficou fora da legenda PT-BR**. | O job termina `needs_review`. Traduza o trecho à mão (horário e texto original na issue) ou recrie o job. Edição pela UI fica para o M7. |
+| `TRANSLATION_MISSING` | blocker | O modelo não devolveu tradução válida após 2 novas tentativas (saída vazia, no alfabeto errado, cópia da origem, repetida ou com explicação). A sentença **ficou fora da legenda PT-BR**. | O job termina `needs_review`. Traduza o trecho à mão (horário e texto original na issue) ou recrie o job. Edição pela UI fica para o M7. |
 | `TRANSLATION_CHECK` | warning | Número ou termo do glossário ausente ou a mais na tradução. A tradução **ficou** na legenda. | Confira o trecho. Um número escrito por extenso ("três" em vez de "3") também gera aviso. |
 | `SUBTITLE_READABILITY` | info | Legendas acima de 17 caracteres por segundo ou com menos de 1 s. | Não muda o estado do job. Aulas faladas rápido geram muitas. |
 

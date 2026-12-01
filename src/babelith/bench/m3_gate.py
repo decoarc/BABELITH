@@ -26,7 +26,7 @@ from babelith.glossary import GlossaryEntry
 from babelith.infrastructure.db.models import TaskAttempt
 from babelith.infrastructure.workspace import Workspace
 from babelith.quality.checks import check_translation
-from babelith.text.sentences import is_cjk_locale
+from babelith.text.sentences import is_cjk_locale, join_texts
 from babelith.translate.doc import TranslationDoc
 from babelith.translate.units import SentencesDoc
 
@@ -69,10 +69,9 @@ def _no_unflagged_violation(snap: Mapping[str, Any]) -> bool:
 
 
 def _no_loss(snap: Mapping[str, Any]) -> bool:
-    joiner = "" if is_cjk_locale(str(snap["locale"])) else " "
-    kept = [s["text_normalized"].strip() for s in snap["segments"]
-            if not s["excluded"] and s["text_normalized"].strip()]  # fmt: skip
-    return joiner.join(kept) == joiner.join(s["text"] for s in snap["sentences"])
+    cjk = is_cjk_locale(str(snap["locale"]))
+    kept = [s["text_normalized"] for s in snap["segments"] if not s["excluded"]]
+    return join_texts(kept, cjk) == join_texts([s["text"] for s in snap["sentences"]], cjk)
 
 
 def _cues_within_units(snap: Mapping[str, Any]) -> bool:

@@ -1,9 +1,10 @@
 """Fake persistent translation engine for worker tests (ADR 0005). Stdlib only.
 
-Deterministic and valid by default: ``tradução <id>`` (digits of the id spelled as letters, so
-the id adds no numbers), then the numbers of the source text and the ``preferred`` glossary
-terms whose ``source`` occurs in it. The process-level behaviours of ``FakeASR`` (crash_on,
-delay_ms, fail_load, ...) apply too. Per-unit injections, lists of unit ids:
+Deterministic and valid by default: ``tradução <id>`` (``中文翻译 <id>`` for a CJK
+target; digits of the id spelled as letters, so the id adds no numbers), then the numbers
+of the source text and the ``preferred`` glossary terms whose ``source`` occurs in it.
+The process-level behaviours of ``FakeASR`` (crash_on, delay_ms, fail_load, ...) apply too.
+Per-unit injections, lists of unit ids:
 
 - ``empty_on``: empty output;  ``cjk_on``: Chinese output;  ``duplicate_on``: repeated output;
 - ``drop_numbers_on``: no numbers;  ``explain_on``: an explanation before the text.
@@ -29,6 +30,8 @@ _SPELL = str.maketrans("0123456789", "abcdefghij")
 
 
 class FakeMT(FakeASR):
+    _word = "tradução"
+
     def _dispatch(self, payload: dict[str, Any]) -> dict[str, Any]:
         if payload.get("kind") != "translate":
             raise rt_protocol.EngineFailure("INVALID_INPUT", "fake_mt só traduz")
@@ -36,6 +39,8 @@ class FakeMT(FakeASR):
         limit = self.behavior.get("fail_attempts")
         inject = limit is None or attempt < int(limit)
         glossary = payload.get("glossary") or []
+        cjk = str(payload.get("target_locale", "")).lower().split("-")[0] in ("zh", "ja", "ko")
+        self._word = "中文翻译" if cjk else "tradução"
         units = [
             {"id": u["id"], "text": self._translate(u["id"], u["text"], glossary, inject)}
             for u in payload["units"]
@@ -58,7 +63,7 @@ class FakeMT(FakeASR):
             return ""
         if self._hit("cjk_on", unit_id, inject):
             return "这是没有翻译的中文输出内容"
-        parts = [f"tradução {unit_id.translate(_SPELL)}"]
+        parts = [f"{self._word} {unit_id.translate(_SPELL)}"]
         if not self._hit("drop_numbers_on", unit_id, inject):
             parts += _NUMBER.findall(text)
         low = text.lower()

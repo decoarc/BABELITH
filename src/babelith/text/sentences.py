@@ -1,8 +1,8 @@
 """Deterministic re-segmentation of transcript segments into sentence units (spec §5.3, ADR 0005).
 
 Splitting happens only at segment boundaries (the transcript has segment timing only), so a
-single segment longer than ``max_ms`` stays one unit. Invariant: joining the units' texts
-(no separator for CJK, a single space otherwise) reproduces the joined input texts exactly.
+single segment longer than ``max_ms`` stays one unit. Invariant: ``join_texts`` of the
+units' texts reproduces ``join_texts`` of the input texts exactly.
 """
 
 from __future__ import annotations
@@ -17,6 +17,9 @@ SplitReason = Literal["punctuation", "pause", "max_duration", "end"]
 _TERMINAL = (".", "?", "!", "。", "？", "！", "…")
 _TRAILING_CLOSERS = "\"'”’»)]）」』"
 _WORD = re.compile(r"\w+")
+_CJK_CHAR = re.compile(
+    r"[\u3000-\u303f\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uffef\uac00-\ud7af]"
+)
 MIN_WORDS = 3
 MIN_CJK_CHARS = 6
 
@@ -50,6 +53,19 @@ def is_cjk_locale(locale: str) -> bool:
     return locale.lower().split("-")[0] in ("zh", "ja", "ko")
 
 
+def join_texts(parts: Sequence[str], cjk: bool) -> str:
+    """Join segment texts: a single space for non-CJK locales; for CJK locales no separator
+    next to a CJK character, but a space between two Latin words (``Photoshop`` + ``CC``)."""
+    texts = [p.strip() for p in parts if p.strip()]
+    if not cjk:
+        return " ".join(texts)
+    out = texts[0] if texts else ""
+    for t in texts[1:]:
+        glue = "" if _CJK_CHAR.match(out[-1]) or _CJK_CHAR.match(t[0]) else " "
+        out += glue + t
+    return out
+
+
 def _ends_sentence(text: str) -> bool:
     return text.strip().rstrip(_TRAILING_CLOSERS).endswith(_TERMINAL)
 
@@ -71,7 +87,6 @@ def segment_sentences(
     if not segs:
         return []
     cjk = is_cjk_locale(locale)
-    joiner = "" if cjk else " "
 
     def start(g: _Group) -> int:
         return segs[g.idx[0]].start_ms
@@ -83,7 +98,7 @@ def segment_sentences(
         return end(g) - start(g)
 
     def text(g: _Group) -> str:
-        return joiner.join(segs[i].text.strip() for i in g.idx)
+        return join_texts([segs[i].text for i in g.idx], cjk)
 
     def short(g: _Group) -> bool:
         return dur(g) < min_ms or _too_few_words(text(g), cjk)

@@ -333,6 +333,18 @@ def run_merge_transcript(ctx: StageContext) -> StageOutcome:
 
 
 SENTENCE_PARAMS = ("pause_ms", "max_ms", "min_ms")
+# Bump when the stage's algorithm changes: part of the fingerprint, so old cache is not reused.
+SENTENCES_ALGO_VERSION = 2  # 2: mixed-script join
+TRANSLATE_ALGO_VERSION = 2  # validator rules + runtime prompts (runtimes/hy_mt2/hy_core.py)
+CUES_ALGO_VERSION = 1
+
+
+def algo_version(stage: str) -> str | None:
+    """Algorithm version of a stage (fingerprint input), read at call time."""
+    versions = {"segment_sentences": SENTENCES_ALGO_VERSION, "translate": TRANSLATE_ALGO_VERSION,
+                "build_subtitles": CUES_ALGO_VERSION}  # fmt: skip
+    v = versions.get(stage)
+    return None if v is None else str(v)
 
 
 def run_segment_sentences(ctx: StageContext) -> StageOutcome:

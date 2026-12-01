@@ -21,6 +21,7 @@ from typing import Any, TypeVar
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
 
+from babelith.application import stages as stages_mod
 from babelith.application.context import AppContext
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
@@ -376,6 +377,11 @@ class Worker:
                 hashes["locale"] = job.source_locale
                 hashes["phantoms"] = sha256_file(PHANTOMS_PATH)
                 hashes["merge_algo"] = str(MERGE_ALGO_VERSION)
+            algo = stages_mod.algo_version(task.stage)
+            if algo is not None:
+                hashes["algo"] = algo
+            if task.stage in ("translate", "build_subtitles"):
+                hashes["target"] = job.target_locale
             if task.stage == "translate":
                 hashes["unit"] = task.unit_key
                 hashes["target"] = job.target_locale

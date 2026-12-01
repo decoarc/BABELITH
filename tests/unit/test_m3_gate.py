@@ -104,3 +104,14 @@ def test_markdown_has_no_lesson_text() -> None:
     s = copy.deepcopy(_snap())
     md = render_markdown(s, evaluate_m3_gate(s), {"units": 2})
     assert "PASS" in md and "circles" not in md and "círculos" not in md
+
+
+def test_gate_script_never_prints_issue_text() -> None:
+    from pathlib import Path
+
+    ps1 = (Path(__file__).resolve().parents[2] / "scripts" / "m3" / "gate_run.ps1").read_text(
+        "utf-8"
+    )
+    for line in ps1.splitlines():
+        if '"issues"' in line:
+            assert '"--json"' in line and "Out-Host" not in line, line

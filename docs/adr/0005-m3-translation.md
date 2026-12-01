@@ -23,7 +23,7 @@
    - Amostragem do card (temperature 0,7, top_p 0,6, top_k 20, repetition_penalty 1,05) com `seed` fixa (1234) na fingerprint.
    - `trust_remote_code=False`: o `config.json` do modelo não tem `auto_map` (spec §6.4).
 4. **Validação por unidade e retry.**
-   - Saída vazia, ainda no alfabeto de origem, com proporção de tamanho fora da faixa (duplicação) ou com explicação → retry com `seed + attempt`, no máximo 2 retries, no mesmo runtime.
+   - Saída vazia, no alfabeto errado, cópia da origem, repetida, com proporção de tamanho fora da faixa ou com explicação (rótulo com dois-pontos, como "Tradução:") → retry com `seed + attempt`, no máximo 2 retries, no mesmo runtime.
    - Se a falha persistir: `translated_text = null` e a issue `TRANSLATION_MISSING` (blocker). O job termina `needs_review` e a unidade fica fora da legenda de destino. **Nunca inventamos tradução.**
    - Número ou termo do glossário faltando → issue `TRANSLATION_CHECK` (warning), sem retry.
 5. **Cues ancoradas nos segmentos.** Uma unidade longa vira várias cues dentro da própria janela. As fronteiras internas encaixam nas fronteiras dos segmentos do ASR, porque o transcript não tem VAD interno e os timestamps por palavra estão desligados.
