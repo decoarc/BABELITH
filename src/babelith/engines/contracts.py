@@ -89,6 +89,49 @@ class ASRResponse(_Contract):
     audio_duration_ms: int
 
 
+class TranslateUnitIn(_Contract):
+    id: str
+    text: str
+    context_before: list[str] = []
+    context_after: list[str] = []
+
+
+class GlossaryPair(_Contract):
+    source: str
+    preferred: str
+
+
+class TranslateBatchRequest(_Contract):
+    """Translate one batch of sentence units (spec §5.3, ADR 0005). ``attempt`` 0 is the first
+    try; retries send only the units that failed validation, with ``attempt + 1``."""
+
+    schema_version: Literal[1]
+    kind: Literal["translate"]
+    source_locale: str
+    target_locale: str
+    units: list[TranslateUnitIn]
+    glossary: list[GlossaryPair]
+    params: dict[str, Any]
+    attempt: int
+    output_path: str
+
+
+class TranslatedUnit(_Contract):
+    id: str
+    text: str
+
+
+class TranslateBatchResult(_Contract):
+    schema_version: Literal[1]
+    engine_id: str
+    model_id: str
+    model_revision: str
+    prompt_template: str
+    load_s: float
+    infer_s: float
+    units: list[TranslatedUnit]
+
+
 class TranslationUnitIn(_Contract):
     id: str
     text: str

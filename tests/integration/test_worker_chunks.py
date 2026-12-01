@@ -84,9 +84,11 @@ def chunk_result(ctx: AppContext, task_id: str) -> ASRResult:
         return ASRResult.model_validate_json(artifact_path(ctx.ws, art).read_text("utf-8"))
 
 
-def started(ctx: AppContext) -> list[JobEvent]:
+def started(ctx: AppContext, engine_id: str = "fake_asr") -> list[JobEvent]:
+    """ASR runtime starts (M3 jobs also start the translation runtime)."""
     with ctx.session() as s:
-        return list(s.scalars(select(JobEvent).where(JobEvent.event_type == "engine_started")))
+        rows = s.scalars(select(JobEvent).where(JobEvent.event_type == "engine_started"))
+        return [e for e in rows if json.loads(e.payload_json).get("engine_id") == engine_id]
 
 
 def test_fake_job_runs_all_chunks_in_order(tmp_path: Path, audio_9min: Path) -> None:
