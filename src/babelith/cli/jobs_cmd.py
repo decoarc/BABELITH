@@ -9,10 +9,12 @@ from typing import Any
 import typer
 from sqlalchemy.orm import Session
 
+from babelith.application.issues import list_issues
 from babelith.application.jobs import (
     JobRequest,
     cancel_job,
     create_job,
+    get_job,
     job_status,
     list_jobs,
     pause_job,
@@ -84,18 +86,27 @@ def status(
 ) -> None:
     """Estado do job e das tasks (sem texto da aula)."""
     try:
-        with _ctx(ctx).session() as s:
-            st = job_status(s, job_id)
+        app_ctx = _ctx(ctx)
+        with app_ctx.session() as s:
+            st = job_status(s, job_id, app_ctx.ws)
     except BabelithError as e:
         fail(e)
     if json_output:
         _echo_json(st)
         return
-    p = st["progress"]
+    p, c = st["progress"], st["chunks"]
     typer.echo(f"{st['id']}  {st['state']}  {p['done']}/{p['total']}")
+    if c["total"]:
+        typer.echo(f"  chunks: {c['succeeded']}/{c['total']} concluídos, {c['running']} rodando, "
+                   f"{c['failed']} com falha")  # fmt: skip
+    if st["issues_open"]:
+        typer.echo(f"  issues abertas: {st['issues_open']} (babelith jobs issues {st['id']})")
+    for role, path in st["outputs"].items():
+        typer.echo(f"  {role}: {path}")
     for t in st["tasks"]:
         err = f"  [{t['last_error_code']}] {t['last_error']}" if t["last_error_code"] else ""
-        typer.echo(f"  {t['stage']:14} {t['state']:10} tentativas={t['attempts']}{err}")
+        unit = "" if t["unit_key"] == "full" else f" {t['unit_key']}"
+        typer.echo(f"  {t['stage'] + unit:28} {t['state']:10} tentativas={t['attempts']}{err}")
 
 
 def _action(ctx: typer.Context, fn: Callable[[Session, str], Job], job_id: str) -> None:
@@ -130,3 +141,40 @@ def cancel(ctx: typer.Context, job_id: str) -> None:
 def retry(ctx: typer.Context, job_id: str) -> None:
     """Reenfileira um job failed, mantendo o histórico de tentativas."""
     _action(ctx, retry_job, job_id)
+
+
+def _hms(ms: int | None) -> str:
+    if ms is None:
+        return "--:--:--"
+    h, rem = divmod(ms // 1000, 3600)
+    return f"{h:02d}:{rem // 60:02d}:{rem % 60:02d}"
+
+
+@jobs_app.command("issues")
+def issues_command(
+    ctx: typer.Context,
+    job_id: str,
+    all_issues: bool = typer.Option(False, "--all", help="Inclui as resolvidas."),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """Problemas para revisão (alucinação suspeita, fronteiras, idioma)."""
+    try:
+        with _ctx(ctx).session() as s:
+            get_job(s, job_id)
+            rows: list[dict[str, Any]] = [
+                {"id": i.id, "code": i.code, "severity": i.severity, "status": i.status,
+                 "unit_key": i.unit_key, "start_ms": i.start_ms, "end_ms": i.end_ms,
+                 "message": i.message, "excerpt": i.excerpt}
+                for i in list_issues(s, job_id, None if all_issues else "open")
+            ]  # fmt: skip
+    except BabelithError as e:
+        fail(e)
+    if json_output:
+        _echo_json(rows)
+        return
+    if not rows:
+        typer.echo("nenhuma issue aberta")
+    for r in rows:
+        typer.echo(f"{_hms(r['start_ms'])}  {r['severity']:8} {r['code']:26} {r['message']}")
+        if r["excerpt"]:
+            typer.echo(f"          » {r['excerpt']}")
