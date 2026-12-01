@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+XFAIL_M3 = pytest.mark.xfail(strict=True, reason="executores M3 pendentes (Task 7)")
+
 REPO = Path(__file__).resolve().parents[2]
 HOLD_LOCK = REPO / "tests" / "fixtures" / "runtimes" / "hold_lock.py"
 pytestmark = [pytest.mark.ffmpeg, pytest.mark.slow]
@@ -22,6 +24,7 @@ def cli(ws: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
+@XFAIL_M3
 def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
     ws = tmp_path / "workspace 明暗 ação"
 

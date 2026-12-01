@@ -6,7 +6,7 @@ from fixtures.db import make_media
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from babelith.application.expansion import expand_chunks
+from babelith.application.expansion import expand_batches, expand_chunks
 from babelith.application.jobs import JobRequest, create_job, job_tasks
 from babelith.application.tasks import (
     commit_task,
@@ -22,6 +22,8 @@ from babelith.domain.states import JobMode
 from babelith.engines.registry import load_registry
 from babelith.infrastructure.db.models import Chunk, Job, Task, TaskDependency
 from babelith.infrastructure.workspace import Workspace
+from babelith.text.sentences import SentenceInput, segment_sentences
+from babelith.translate.units import SentencesDoc, sentences_doc
 
 REPO = Path(__file__).resolve().parents[2]
 EXEC = ExecutionSettings(min_free_disk_mb=0)
@@ -47,15 +49,20 @@ def _deps(s: Session, task: Task) -> set[str]:
     return {s.get(Task, d.depends_on_task_id).stage for d in rows}  # type: ignore[union-attr]
 
 
-def test_initial_m2_pipeline(db_session: Session) -> None:
+def test_initial_m3_pipeline(db_session: Session) -> None:
     job = _job(db_session)
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
-    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending"}
+    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending",
+                  "segment_sentences": "pending", "build_subtitles": "pending"}  # fmt: skip
     (plan,) = _stage(db_session, job, "plan_chunks")
     (merge,) = _stage(db_session, job, "merge_transcript")
-    assert plan.engine_id == "builtin_cpu" and merge.engine_id == "builtin_cpu"
+    (sent,) = _stage(db_session, job, "segment_sentences")
+    (subs,) = _stage(db_session, job, "build_subtitles")
+    assert {t.engine_id for t in (plan, merge, sent, subs)} == {"builtin_cpu"}
     assert _deps(db_session, plan) == {"extract_audio"}
     assert _deps(db_session, merge) == {"extract_audio", "plan_chunks"}
+    assert _deps(db_session, sent) == {"merge_transcript"}
+    assert _deps(db_session, subs) == {"merge_transcript", "segment_sentences"}
 
 
 def test_detect_language_only_when_auto(db_session: Session) -> None:
@@ -147,3 +154,67 @@ def test_cache_hit_of_plan_chunks_still_expands(db_session: Session, ws: Workspa
     assert _run_plan_task(db_session, ws, j2, _plan3(), "fp1") is True
     assert len(_stage(db_session, j2, "asr")) == 3
     assert len(db_session.scalars(select(Chunk).where(Chunk.job_id == j2.id)).all()) == 3
+
+
+def _sentences(n: int = 7) -> SentencesDoc:
+    segs = [SentenceInput(f"seg_{i:05d}", i * 3000, i * 3000 + 2500, f"Sentence number {i}.")
+            for i in range(n)]  # fmt: skip
+    return sentences_doc(segment_sentences(segs, "en"), job_id="job_x", locale="en",
+                         transcript_sha256="a" * 64, params={})  # fmt: skip
+
+
+def test_expand_batches_idempotent(db_session: Session) -> None:
+    job = _job(db_session)
+    (sent,) = _stage(db_session, job, "segment_sentences")
+    assert expand_batches(db_session, sent, _sentences(), 3) == 3
+    tr = sorted(_stage(db_session, job, "translate"), key=lambda t: t.unit_key)
+    assert [t.unit_key for t in tr] == ["batch:0000", "batch:0001", "batch:0002"]
+    assert all(t.engine_id == "fake_mt" and t.state == "pending" for t in tr)
+    assert all(_deps(db_session, t) == {"segment_sentences"} for t in tr)
+    (subs,) = _stage(db_session, job, "build_subtitles")
+    assert "translate" in _deps(db_session, subs)
+    assert expand_batches(db_session, sent, _sentences(), 3) == 0
+    assert len(_stage(db_session, job, "translate")) == 3
+    assert job.progress_total == len(job_tasks(db_session, job.id))
+    with pytest.raises(BabelithError) as e:
+        expand_batches(db_session, sent, _sentences(), 2)
+    assert e.value.code is ErrorCode.INVALID_OUTPUT
+
+
+def test_build_subtitles_waits_for_all_translate(db_session: Session) -> None:
+    job = _job(db_session)
+    for t in job_tasks(db_session, job.id):
+        if t.stage != "build_subtitles":
+            t.state = "succeeded"
+    (sent,) = _stage(db_session, job, "segment_sentences")
+    expand_batches(db_session, sent, _sentences(), 3)
+    tr = sorted(_stage(db_session, job, "translate"), key=lambda t: t.unit_key)
+    tr[0].state = tr[1].state = "succeeded"
+    refresh_readiness(db_session, utcnow() + timedelta(seconds=1))
+    (subs,) = _stage(db_session, job, "build_subtitles")
+    assert subs.state == "pending" and tr[2].state == "ready"
+    tr[2].state = "succeeded"
+    refresh_readiness(db_session, utcnow() + timedelta(seconds=1))
+    assert subs.state == "ready"
+
+
+def _run_sentences_task(s: Session, ws: Workspace, job: Job, doc: SentencesDoc, fp: str) -> bool:
+    (task,) = _stage(s, job, "segment_sentences")
+    task.state = "ready"
+    claim = start_task(s, ws, task.id, "wks_t", EXEC, utcnow() + timedelta(seconds=1))
+    assert claim is not None
+    if try_cache_hit(s, ws, claim, fp):
+        return True
+    out = claim.work_dir / "sentences.json"
+    out.write_text(doc.model_dump_json(), encoding="utf-8")
+    assert commit_task(s, ws, claim, [("sentences", out, "sentences", "json")], fp, {})
+    return False
+
+
+def test_cache_hit_of_segment_sentences_still_expands(db_session: Session, ws: Workspace) -> None:
+    j1 = _job(db_session)
+    assert _run_sentences_task(db_session, ws, j1, _sentences(90), "fp1") is False
+    assert len(_stage(db_session, j1, "translate")) == 3  # 40 units per task (fake profile)
+    j2 = _job(db_session, media_id=j1.media_id)
+    assert _run_sentences_task(db_session, ws, j2, _sentences(90), "fp1") is True
+    assert len(_stage(db_session, j2, "translate")) == 3

@@ -23,7 +23,12 @@ from babelith.asr.schema import (
     LanguageDetectResult,
     parse_sanitized,
 )
-from babelith.asr.transcript import build_transcript, issues_from_transcript, srt_from_transcript
+from babelith.asr.transcript import (
+    TranscriptDoc,
+    build_transcript,
+    issues_from_transcript,
+    srt_from_transcript,
+)
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.engines.contracts import ASRChunkRequest, LanguageDetectRequest
 from babelith.engines.supervisor import EngineRuntime
@@ -41,6 +46,8 @@ from babelith.infrastructure.workspace import Workspace
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError, audio_timeline_offset_ms, probe_from_raw
 from babelith.media.silence import detect_silences
+from babelith.text.sentences import SentenceInput, segment_sentences
+from babelith.translate.units import sentences_doc
 from babelith.util.hashing import sha256_file
 
 Output = tuple[str, Path, str, str]
@@ -300,6 +307,32 @@ def run_merge_transcript(ctx: StageContext) -> StageOutcome:
     )  # fmt: skip
 
 
+SENTENCE_PARAMS = ("pause_ms", "max_ms", "min_ms")
+
+
+def run_segment_sentences(ctx: StageContext) -> StageOutcome:
+    path = ctx.inputs.get("transcript")
+    if path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ausente")
+    doc = _read_model(TranscriptDoc, path, "transcrição")
+    inputs = [SentenceInput(s.id, s.start_ms, s.end_ms, s.text_normalized)
+              for s in doc.segments if not s.excluded and s.text_normalized.strip()]  # fmt: skip
+    params = {k: int(v) for k, v in ctx.params.items() if k in SENTENCE_PARAMS}
+    units = segment_sentences(inputs, doc.locale, **params)
+    out_doc = sentences_doc(units, job_id=ctx.job.id, locale=doc.locale,
+                            transcript_sha256=sha256_file(path), params=params)  # fmt: skip
+    out = ctx.work_dir / "sentences.json"
+    out.write_text(out_doc.model_dump_json(), encoding="utf-8")
+    reasons: dict[str, int] = {}
+    for u in units:
+        reasons[u.split_reason] = reasons.get(u.split_reason, 0) + 1
+    return StageOutcome(
+        [("sentences", out, "sentences", "json")],
+        {"units": len(units), "segments": len(inputs), "split_reasons": reasons,
+         "max_unit_ms": max((u.end_ms - u.start_ms for u in units), default=0)},
+    )  # fmt: skip
+
+
 # output roles each stage must produce: a cached donor missing one is not reused
 STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "extract_audio": frozenset({"audio_16k", "audio_meta"}),
@@ -307,6 +340,7 @@ STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "detect_language": frozenset({"language_detection"}),
     "asr": frozenset({"asr_chunk"}),
     "merge_transcript": frozenset({"transcript", "srt_source"}),
+    "segment_sentences": frozenset({"sentences"}),
 }
 
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
@@ -315,4 +349,5 @@ STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "detect_language": run_detect_language,
     "asr": run_asr_chunk,
     "merge_transcript": run_merge_transcript,
+    "segment_sentences": run_segment_sentences,
 }

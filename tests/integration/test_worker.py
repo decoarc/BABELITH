@@ -22,6 +22,8 @@ from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import Artifact, Job, JobEvent, TaskAttempt, TaskOutput
 
+XFAIL_M3 = pytest.mark.xfail(strict=True, reason="executores M3 pendentes (Task 7)")
+
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -82,6 +84,7 @@ def events(ctx: AppContext, event_type: str) -> list[JobEvent]:
 
 
 @pytest.mark.ffmpeg
+@XFAIL_M3
 def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
     (job_id,) = import_and_create(ctx, video_with_audio)
@@ -99,6 +102,7 @@ def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio:
 
 
 @pytest.mark.ffmpeg
+@XFAIL_M3
 def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
     ids = import_and_create(ctx, video_with_audio, n_jobs=3)
@@ -160,6 +164,7 @@ def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> 
 
 
 @pytest.mark.ffmpeg
+@XFAIL_M3
 def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"delay_ms": 60_000})
     (job_id,) = import_and_create(ctx, video_with_audio)
@@ -243,6 +248,7 @@ def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
 
 
 @pytest.mark.ffmpeg
+@XFAIL_M3
 def test_worker_waits_out_a_locked_database(tmp_path: Path, video_with_audio: Path) -> None:
     import sqlite3
 

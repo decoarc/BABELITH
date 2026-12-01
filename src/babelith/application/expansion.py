@@ -1,6 +1,9 @@
-"""Dynamic DAG expansion (ADR 0004 §1): a succeeded ``plan_chunks`` creates one ``asr`` task
-per chunk and wires them into ``merge_transcript``. Runs inside the commit (or cache-hit)
-transaction, so the merge can never become ready before its chunks exist."""
+"""Dynamic DAG expansion (ADR 0004 §1, ADR 0005 §1).
+
+A succeeded ``plan_chunks`` creates one ``asr`` task per chunk and wires them into
+``merge_transcript``; a succeeded ``segment_sentences`` creates one ``translate`` task per
+batch and wires them into ``build_subtitles``. Runs inside the commit (or cache-hit)
+transaction, so a downstream stage can never become ready before its units exist."""
 
 from __future__ import annotations
 
@@ -30,6 +33,7 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 from babelith.infrastructure.workspace import Workspace
+from babelith.translate.units import SentencesDoc, batch_unit_key, batches
 
 TRANSCRIPT_UNIT = "transcript"
 
@@ -96,6 +100,68 @@ def expand_chunks(session: Session, plan_task: Task, plan: ChunkPlan) -> int:
     return len(created)
 
 
+def expand_batches(
+    session: Session, sent_task: Task, doc: SentencesDoc, units_per_task: int
+) -> int:
+    """Create the per-batch ``translate`` tasks of ``sent_task``'s job; returns how many.
+
+    Idempotent for the same batching; existing translate tasks with other unit keys mean a
+    different or foreign sentence split and fail with INVALID_OUTPUT.
+    """
+    job = session.get(Job, sent_task.job_id)
+    assert job is not None
+    wanted = [batch_unit_key(n) for n, _ in batches(doc, units_per_task)]
+    existing = session.scalars(
+        select(Task.unit_key).where(Task.job_id == job.id, Task.stage == "translate")
+    ).all()
+    if existing:
+        if sorted(existing) != wanted:
+            raise BabelithError(
+                ErrorCode.INVALID_OUTPUT,
+                "lotes de tradução diferentes dos já expandidos para este job",
+            )
+        return 0
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    engine = str(snapshot["engines"]["translate"]["engine_id"])
+    fixed = _job_tasks_by_stage(session, job.id)
+    subs = fixed.get("build_subtitles")
+    deps = [fixed[d] for d in SPECS["translate"].depends_on if d in fixed]
+    created: list[Task] = []
+    for key in wanted:
+        t = new_task(job, "translate", engine, key, sent_task.max_attempts, TaskState.pending,
+                     sent_task.priority)  # fmt: skip
+        session.add(t)
+        created.append(t)
+    session.flush()
+    for t in created:
+        for d in deps:
+            session.add(TaskDependency(task_id=t.id, depends_on_task_id=d.id))
+        if subs is not None:
+            session.add(TaskDependency(task_id=subs.id, depends_on_task_id=t.id))
+    job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
+    session.flush()
+    return len(created)
+
+
+def units_per_task(job: Job) -> int:
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    params = snapshot.get("profile", {}).get("params", {}).get("translate", {})
+    return int(params.get("units_per_task", 40))
+
+
+def load_sentences(session: Session, ws: Workspace, sent_task: Task) -> SentencesDoc:
+    try:
+        return SentencesDoc.model_validate_json(
+            _output_path(session, ws, sent_task, "sentences").read_text("utf-8")
+        )
+    except ValidationError as e:
+        msg = f"sentenças ilegíveis: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"sentenças ilegíveis: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+
+
 def load_plan(session: Session, ws: Workspace, plan_task: Task) -> ChunkPlan:
     out = session.scalar(
         select(TaskOutput).where(
@@ -148,3 +214,7 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         expand_chunks(session, task, load_plan(session, ws, task))
     elif task.stage == "merge_transcript":
         sync_transcript_issues(session, ws, task)
+    elif task.stage == "segment_sentences":
+        job = session.get(Job, task.job_id)
+        assert job is not None
+        expand_batches(session, task, load_sentences(session, ws, task), units_per_task(job))

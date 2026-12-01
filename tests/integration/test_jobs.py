@@ -48,10 +48,11 @@ def test_create_job_plans_dag(db_session: Session, registry: dict[str, EngineDes
     m = make_media(db_session)
     job, created = _create(db_session, registry, _req(m.id))
     assert created and job.target_locale == "pt-BR" and job.source_locale == "auto"
-    assert job.state == "queued" and job.desired_state == "active" and job.progress_total == 4
+    assert job.state == "queued" and job.desired_state == "active" and job.progress_total == 6
     tasks = job_tasks(db_session, job.id)
     assert [t.stage for t in tasks] == [
-        "extract_audio", "plan_chunks", "detect_language", "merge_transcript"
+        "extract_audio", "plan_chunks", "detect_language", "merge_transcript",
+        "segment_sentences", "build_subtitles",
     ]  # fmt: skip
     st = {t.stage: t for t in tasks}
     assert st["extract_audio"].state == "ready" and st["extract_audio"].engine_id == "ffmpeg"
@@ -84,7 +85,7 @@ def test_idempotency_conflict_creates_nothing(
         _create(db_session, registry, _req(m.id, "k1", target="en"))
     assert e.value.details["exit"] == 5
     assert db_session.scalar(select(func.count()).select_from(Job)) == 1
-    assert db_session.scalar(select(func.count()).select_from(Task)) == 4
+    assert db_session.scalar(select(func.count()).select_from(Task)) == 6
 
 
 def test_unregistered_engine_is_dependency_error(
@@ -122,7 +123,7 @@ def test_pause_resume_cancel_retry(
         pause_job(db_session, job.id)
     resume_job(db_session, job.id)
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
-    assert job.state == "queued" and set(st.values()) == {"pending"} and len(st) == 4
+    assert job.state == "queued" and set(st.values()) == {"pending"} and len(st) == 6
     with pytest.raises(JobConflict):
         retry_job(db_session, job.id)  # só job failed
     job.state = "failed"
@@ -152,9 +153,10 @@ def test_status_has_no_text(db_session: Session, registry: dict[str, EngineDescr
     m = make_media(db_session)
     job, _ = _create(db_session, registry, _req(m.id))
     st = job_status(db_session, job.id)
-    assert st["state"] == "queued" and st["progress"] == {"done": 0, "total": 4}
+    assert st["state"] == "queued" and st["progress"] == {"done": 0, "total": 6}
     assert [s["stage"] for s in st["tasks"]] == [
-        "extract_audio", "plan_chunks", "detect_language", "merge_transcript"
+        "extract_audio", "plan_chunks", "detect_language", "merge_transcript",
+        "segment_sentences", "build_subtitles",
     ]  # fmt: skip
     with pytest.raises(BabelithError):
         job_status(db_session, "job_nope")
@@ -190,7 +192,7 @@ def test_create_job_balanced_with_other_model_only_is_not_installed(
     assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
 
 
-def test_create_job_plans_m2_pipeline(
+def test_create_job_plans_m3_pipeline(
     db_session: Session, registry: dict[str, EngineDescriptor]
 ) -> None:
     m = make_media(db_session)
@@ -200,7 +202,8 @@ def test_create_job_plans_m2_pipeline(
         PROFILES, registry, Settings(),
     )  # fmt: skip
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
-    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending"}
+    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending",
+                  "segment_sentences": "pending", "build_subtitles": "pending"}  # fmt: skip
 
 
 def _zh(

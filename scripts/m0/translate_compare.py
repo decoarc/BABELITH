@@ -22,14 +22,14 @@ from typing import Any
 from common import M0Context, measure_stage, run_stage, stage_dir
 from llm_server import LlamaServer, free_port
 
-from babelith.asr.schema import ASRResult, ASRSegment
+from babelith.asr.schema import ASRResult
 from babelith.bench.corpus import CorpusSample
 from babelith.bench.records import RunRecord
 from babelith.bench.sampler import ResourceSampler
 from babelith.glossary import Glossary, load_glossary
 from babelith.llm.client import LocalLLMClient
 from babelith.quality.checks import check_translation
-from babelith.text.sentences import SentenceUnit, segment_sentences
+from babelith.text.sentences import SentenceInput, SentenceUnit, segment_sentences
 
 REPO = Path(__file__).resolve().parents[2]
 LLM_PROMPT = REPO / "config" / "prompts" / "translate_llm_v1.md"
@@ -45,7 +45,8 @@ def load_units(ctx: M0Context, run_id: str) -> tuple[dict[str, Any], list[Senten
     out = ctx.out_dir(run_id)
     meta = json.loads((out / "run_meta.json").read_text("utf-8"))
     asr = ASRResult.model_validate_json((out / "asr.json").read_text("utf-8"))
-    segs = [ASRSegment(start_ms=s.start_ms, end_ms=s.end_ms, text=s.text) for s in asr.segments]
+    segs = [SentenceInput(f"seg_{i:05d}", s.start_ms, s.end_ms, s.text)
+            for i, s in enumerate(asr.segments)]  # fmt: skip
     return meta, segment_sentences(segs, meta["locale"])
 
 

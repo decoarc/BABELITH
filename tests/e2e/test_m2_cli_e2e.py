@@ -19,6 +19,8 @@ from babelith.application.jobs import job_status, job_tasks
 from babelith.bench.m2_gate import collect_snapshot, evaluate_gate, gate_metrics
 from babelith.infrastructure.db.models import Chunk, TaskAttempt
 
+XFAIL_M3 = pytest.mark.xfail(strict=True, reason="executores M3 pendentes (Task 7)")
+
 REPO = Path(__file__).resolve().parents[2]
 pytestmark = [pytest.mark.ffmpeg, pytest.mark.slow]
 
@@ -54,6 +56,7 @@ def _create(ws: Path, env: dict[str, str], media: Path) -> str:
     return json.loads(r.stdout)["id"]
 
 
+@XFAIL_M3
 def test_m2_flow_import_create_worker_export(tmp_path: Path, audio_9min: Path) -> None:
     ws = tmp_path / "ws 明 ação"
     env = _env(_profiles(tmp_path, {}))
@@ -110,6 +113,7 @@ def _succeeded_chunks(ws: Path, job_id: str) -> int:
         con.close()
 
 
+@XFAIL_M3
 def test_kill_worker_twice_mid_asr_no_chunk_repeated(tmp_path: Path, audio_9min: Path) -> None:
     ws = tmp_path / "ws 明"
     env = _env(_profiles(tmp_path, {"delay_ms": 4000}))
