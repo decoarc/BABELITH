@@ -195,3 +195,127 @@ def test_kill_mid_translate_resumes_without_redoing_batches(
         atts = s.scalars(select(TaskAttempt).where(TaskAttempt.task_id == first.id)).all()
         assert [a.status for a in atts] == ["succeeded"]  # the first batch was not redone
     assert all(u.status == "ok" for d in docs(ctx, job_id) for u in d.units)
+
+
+# ---------------------------------------------------------------- build_subtitles (Task 7)
+def job_state(ctx: AppContext, job_id: str) -> str:
+    with ctx.session() as s:
+        from babelith.infrastructure.db.models import Job
+
+        job = s.get(Job, job_id)
+        assert job is not None
+        return job.state
+
+
+def outputs(ctx: AppContext, job_id: str) -> dict[str, str]:
+    (subs,) = tasks(ctx, job_id, "build_subtitles")
+    with ctx.session() as s:
+        rows = s.scalars(select(TaskOutput).where(TaskOutput.task_id == subs.id)).all()
+        out: dict[str, str] = {}
+        for o in rows:
+            art = s.get(Artifact, o.artifact_id)
+            assert art is not None
+            out[o.role] = artifact_path(ctx.ws, art).read_text("utf-8")
+        return out
+
+
+def srt_cues(text: str) -> list[tuple[int, int, str]]:
+    def ms(t: str) -> int:
+        h, m, rest = t.split(":")
+        s, milli = rest.replace(".", ",").split(",")
+        return ((int(h) * 60 + int(m)) * 60 + int(s)) * 1000 + int(milli)
+
+    cues = []
+    for block in text.strip().split("\n\n"):
+        lines = block.split("\n")
+        if lines[0] == "WEBVTT":
+            continue
+        i = 1 if "-->" not in lines[0] else 0
+        a, b = lines[i].split(" --> ")
+        cues.append((ms(a), ms(b), "\n".join(lines[i + 1 :])))
+    return cues
+
+
+def sentences(ctx: AppContext, job_id: str) -> Any:
+    from babelith.translate.units import SentencesDoc
+
+    (t,) = tasks(ctx, job_id, "segment_sentences")
+    with ctx.session() as s:
+        o = s.scalars(select(TaskOutput).where(TaskOutput.task_id == t.id)).one()
+        art = s.get(Artifact, o.artifact_id)
+        assert art is not None
+        return SentencesDoc.model_validate_json(artifact_path(ctx.ws, art).read_text("utf-8"))
+
+
+def test_job_completes_with_source_and_target_subtitles(
+    tmp_path: Path, audio_1min: Path, video_delayed_audio: Path
+) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, job_id) == "completed"
+    out = outputs(ctx, job_id)
+    assert set(out) >= {"subs_source_srt", "subs_source_vtt", "subs_target_srt",
+                        "subs_target_vtt", "subtitles_report"}  # fmt: skip
+    src, tgt = srt_cues(out["subs_source_srt"]), srt_cues(out["subs_target_srt"])
+    assert src and tgt and out["subs_target_vtt"].startswith("WEBVTT\n\n")
+    assert [c[0] for c in src] == sorted(c[0] for c in src)
+    assert all(a[1] <= b[0] for a, b in zip(tgt, tgt[1:], strict=False))
+    assert "fake 0" in src[0][2] and all("tradução sen_" in c[2] for c in tgt)
+    assert srt_cues(out["subs_target_vtt"]) == tgt
+    report = json.loads(out["subtitles_report"])
+    assert report["units_total"] == len(sentences(ctx, job_id).units)
+    assert report["units_missing"] == []
+    with ctx.session() as s:
+        from babelith.application.jobs import job_status
+
+        st = job_status(s, job_id, ctx.ws)
+        assert {"subs_source_srt", "subs_target_srt", "subs_source_vtt", "subs_target_vtt"} <= set(
+            st["outputs"]
+        )
+    delayed = create(ctx, video_delayed_audio)  # audio starts 1 s into the media
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    (first, *_) = srt_cues(outputs(ctx, delayed)["subs_source_srt"])
+    assert first[0] >= 1_000
+
+
+def test_missing_unit_absent_from_target_srt_and_job_needs_review(
+    tmp_path: Path, audio_1min: Path
+) -> None:
+    ctx = make_ctx(tmp_path, {"cjk_on": ["sen_00002"]})
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, job_id) == "needs_review"
+    out = outputs(ctx, job_id)
+    tgt = out["subs_target_srt"]
+    assert "sen_aaaac" not in tgt and "sen_aaaab" in tgt and "这是" not in tgt
+    n_units = len(sentences(ctx, job_id).units)
+    assert json.loads(out["subtitles_report"])["units_missing"] == ["sen_00002"]
+    assert "fake 11" in out["subs_source_srt"] and n_units >= 3
+
+
+def test_readability_issue_is_info_and_job_completed(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    prof_path = tmp_path / "profiles" / "fake.yaml"
+    prof = yaml.safe_load(prof_path.read_text("utf-8"))
+    prof["params"]["subtitles"]["max_cps"] = 1
+    prof_path.write_text(yaml.safe_dump(prof, allow_unicode=True), "utf-8")
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, job_id) == "completed"
+    with ctx.session() as s:
+        iss = [i for i in list_issues(s, job_id) if i.code == "SUBTITLE_READABILITY"]
+        assert len(iss) == 1 and iss[0].severity == "info"
+        assert "acima de 1" in iss[0].message and iss[0].excerpt is None
+
+
+def test_target_srt_cues_within_unit_windows(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    units = sentences(ctx, job_id).units
+    tgt = srt_cues(outputs(ctx, job_id)["subs_target_srt"])
+    for c in tgt:
+        k = max(i for i, u in enumerate(units) if u.start_ms <= c[0])
+        limit = units[k + 1].start_ms if k + 1 < len(units) else units[k].end_ms + 1_000
+        assert units[k].start_ms <= c[0] < c[1] <= limit

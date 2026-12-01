@@ -9,8 +9,6 @@ from pathlib import Path
 
 import pytest
 
-XFAIL_M3 = pytest.mark.xfail(strict=True, reason="executores M3 pendentes (Task 7)")
-
 REPO = Path(__file__).resolve().parents[2]
 HOLD_LOCK = REPO / "tests" / "fixtures" / "runtimes" / "hold_lock.py"
 pytestmark = [pytest.mark.ffmpeg, pytest.mark.slow]
@@ -24,7 +22,6 @@ def cli(ws: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
-@XFAIL_M3
 def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
     ws = tmp_path / "workspace 明暗 ação"
 
@@ -46,12 +43,13 @@ def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
 
     r = cli(ws, "worker", "run", "--until-idle", "--json")
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout)["tasks_succeeded"] == 4  # extract, plan_chunks, asr chunk, merge
+    # extract, plan_chunks, asr chunk, merge, segment_sentences, translate batch, build_subtitles
+    assert json.loads(r.stdout)["tasks_succeeded"] == 7
 
     r = cli(ws, "jobs", "status", job_id, "--json")
     st = json.loads(r.stdout)
     assert st["state"] == "completed"
-    assert [t["state"] for t in st["tasks"]] == ["succeeded"] * 4
+    assert [t["state"] for t in st["tasks"]] == ["succeeded"] * 7
 
     holder = subprocess.Popen(
         [sys.executable, str(HOLD_LOCK), str(ws / "worker.lock")], stdout=subprocess.PIPE

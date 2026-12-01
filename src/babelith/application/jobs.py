@@ -293,18 +293,25 @@ def _chunk_counts(tasks: list[Task]) -> dict[str, int]:
     }
 
 
+_STATUS_OUTPUTS = {
+    "merge_transcript": ("srt_source",),
+    "build_subtitles": ("subs_source_srt", "subs_source_vtt", "subs_target_srt",
+                        "subs_target_vtt"),
+}  # fmt: skip
+
+
 def _outputs(session: Session, ws: Workspace | None, tasks: list[Task]) -> dict[str, str]:
     if ws is None:
         return {}
-    merge = next((t for t in tasks if t.stage == "merge_transcript"), None)
-    if merge is None or merge.state != TaskState.succeeded:
-        return {}
     out: dict[str, str] = {}
-    rows = session.scalars(select(TaskOutput).where(TaskOutput.task_id == merge.id)).all()
-    for o in rows:
-        art = session.get(Artifact, o.artifact_id)
-        if art is not None and o.role == "srt_source":
-            out[o.role] = str(artifact_path(ws, art))
+    for t in tasks:
+        roles = _STATUS_OUTPUTS.get(t.stage)
+        if roles is None or t.state != TaskState.succeeded:
+            continue
+        for o in session.scalars(select(TaskOutput).where(TaskOutput.task_id == t.id)).all():
+            art = session.get(Artifact, o.artifact_id)
+            if art is not None and o.role in roles:
+                out[o.role] = str(artifact_path(ws, art))
     return out
 
 

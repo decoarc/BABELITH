@@ -54,7 +54,16 @@ from babelith.infrastructure.workspace import Workspace
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError, audio_timeline_offset_ms, probe_from_raw
 from babelith.media.silence import detect_silences
-from babelith.text.sentences import SentenceInput, segment_sentences
+from babelith.subtitles.cues import (
+    CueLimits,
+    ReadabilityReport,
+    place_cues,
+    readability,
+    split_unit,
+)
+from babelith.subtitles.srt import Cue, render_srt
+from babelith.subtitles.vtt import render_vtt
+from babelith.text.sentences import SentenceInput, is_cjk_locale, segment_sentences
 from babelith.translate.doc import TranslationDoc, TranslationUnit
 from babelith.translate.units import (
     SentencesDoc,
@@ -470,6 +479,92 @@ def run_translate(ctx: StageContext) -> StageOutcome:
     )  # fmt: skip
 
 
+SUBTITLE_ROLES = ("subs_source_srt", "subs_source_vtt", "subs_target_srt", "subs_target_vtt")
+
+
+def _anchors(bounds: list[tuple[int, int]]) -> list[int]:
+    """Internal segment boundaries of a unit: the middle of each inter-segment gap."""
+    return [(a[1] + b[0]) // 2 for a, b in zip(bounds, bounds[1:], strict=False)]
+
+
+def unit_cues(
+    doc: SentencesDoc, texts: dict[str, str], limits: CueLimits, cjk: bool, offset_ms: int
+) -> list[Cue]:
+    """Cues of every unit that has a text, in the unit windows, shifted to the media timeline.
+    A unit never extends past the start of the next unit (with or without text)."""
+    cues: list[Cue] = []
+    units = doc.units
+    for k, u in enumerate(units):
+        text = texts.get(u.id)
+        if not text:
+            continue
+        next_start = units[k + 1].start_ms if k + 1 < len(units) else None
+        end = u.end_ms if next_start is None else max(u.start_ms + 1, min(u.end_ms, next_start))
+        pieces = split_unit(text, limits, cjk)
+        for c in place_cues(u.start_ms, end, pieces, _anchors(list(u.segment_bounds)),
+                            next_start, limits, cjk=cjk):  # fmt: skip
+            cues.append(Cue(c.start_ms + offset_ms, c.end_ms + offset_ms, c.text))
+    return cues
+
+
+def _report(rep: ReadabilityReport, cues: list[Cue]) -> dict[str, Any]:
+    return {"cues": len(cues), "over_cps": len(rep.over_cps), "too_short": len(rep.too_short),
+            "too_long": len(rep.too_long)}  # fmt: skip
+
+
+def run_build_subtitles(ctx: StageContext) -> StageOutcome:
+    t_path, s_path = ctx.inputs.get("transcript"), ctx.inputs.get("sentences")
+    if t_path is None or s_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ou sentenças ausentes")
+    transcript = _read_model(TranscriptDoc, t_path, "transcrição")
+    doc = _read_model(SentencesDoc, s_path, "sentenças")
+    translated: dict[str, str] = {}
+    missing: list[str] = []
+    batch_keys = sorted(k for k in ctx.inputs if k.startswith("translation_batch@"))
+    for key in batch_keys:
+        tdoc = _read_model(TranslationDoc, ctx.inputs[key], f"tradução {key.split('@')[1]}")
+        for u in tdoc.units:
+            if u.translated_text:
+                translated[u.id] = u.translated_text
+            else:
+                missing.append(u.id)
+    covered = set(translated) | set(missing)
+    absent = [u.id for u in doc.units if u.id not in covered]
+    if absent:
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT, f"{len(absent)} unidades sem resultado de tradução"
+        )
+    limits = CueLimits.from_params(ctx.params)
+    offset = transcript.timeline_offset_ms
+    src_cjk, tgt_cjk = is_cjk_locale(doc.locale), is_cjk_locale(ctx.job.target_locale)
+    source = unit_cues(doc, {u.id: u.text for u in doc.units}, limits, src_cjk, offset)
+    target = unit_cues(doc, translated, limits, tgt_cjk, offset)
+    files: list[tuple[str, Path, str, str]] = []
+    plan = (("subs_source_srt", source, "srt"), ("subs_source_vtt", source, "vtt"),
+            ("subs_target_srt", target, "srt"), ("subs_target_vtt", target, "vtt"))  # fmt: skip
+    for role, cues, fmt in plan:
+        path = ctx.work_dir / f"{role}.{fmt}"
+        with path.open("w", encoding="utf-8", newline="\n") as f:
+            f.write(render_srt(cues) if fmt == "srt" else render_vtt(cues))
+        files.append((role, path, f"subtitle_{fmt}", fmt))
+    target_rep = _report(readability(target, limits, tgt_cjk), target)
+    report: dict[str, Any] = {
+        "schema_version": 1, "source_locale": doc.locale, "target_locale": ctx.job.target_locale,
+        "units_total": len(doc.units), "units_missing": sorted(missing),
+        "max_cps": limits.max_cps,
+        "source": _report(readability(source, limits, src_cjk), source),
+        "target": target_rep,
+    }  # fmt: skip
+    rpath = ctx.work_dir / "subtitles_report.json"
+    rpath.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
+    files.append(("subtitles_report", rpath, "subtitles_report", "json"))
+    return StageOutcome(
+        files,
+        {"units": len(doc.units), "missing": len(missing), "cues_source": len(source),
+         "cues_target": len(target), "over_cps_target": target_rep["over_cps"]},
+    )  # fmt: skip
+
+
 # output roles each stage must produce: a cached donor missing one is not reused
 STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "extract_audio": frozenset({"audio_16k", "audio_meta"}),
@@ -479,6 +574,7 @@ STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "merge_transcript": frozenset({"transcript", "srt_source"}),
     "segment_sentences": frozenset({"sentences"}),
     "translate": frozenset({"translation_batch"}),
+    "build_subtitles": frozenset({*SUBTITLE_ROLES, "subtitles_report"}),
 }
 
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
@@ -489,4 +585,5 @@ STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "merge_transcript": run_merge_transcript,
     "segment_sentences": run_segment_sentences,
     "translate": run_translate,
+    "build_subtitles": run_build_subtitles,
 }

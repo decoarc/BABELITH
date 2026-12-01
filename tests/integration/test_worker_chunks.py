@@ -30,8 +30,6 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 
-XFAIL_M3 = pytest.mark.xfail(strict=True, reason="executores M3 pendentes (Task 7)")
-
 REPO = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.ffmpeg
 
@@ -187,7 +185,6 @@ def issues(ctx: AppContext, job_id: str) -> list[ReviewIssue]:
         return list_issues(s, job_id)
 
 
-@XFAIL_M3
 def test_job_completes_with_transcript_and_srt(tmp_path: Path, audio_9min: Path) -> None:
     ctx = make_ctx(tmp_path)
     job_id = create(ctx, audio_9min)
@@ -202,7 +199,6 @@ def test_job_completes_with_transcript_and_srt(tmp_path: Path, audio_9min: Path)
     assert srt.startswith("1\n00:00:00,000 --> 00:00:02,000\nfake 0\n")
 
 
-@XFAIL_M3
 def test_text_in_silence_excluded_from_srt_with_issue(tmp_path: Path, audio_9min: Path) -> None:
     beh = {"silent_ms": [[60_000, 90_000]], "inject": [{"at_ms": 70_000, "kind": "in_silence"}]}
     ctx = make_ctx(tmp_path, beh)
@@ -221,7 +217,6 @@ def test_text_in_silence_excluded_from_srt_with_issue(tmp_path: Path, audio_9min
     assert seg.excluded and seg.text_raw == "texto inventado no silêncio"
 
 
-@XFAIL_M3
 def test_repeat_loop_flagged_with_issue_kept_in_text(tmp_path: Path, audio_9min: Path) -> None:
     ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 10_000, "kind": "repeat"}]})
     job_id = create(ctx, audio_9min)
@@ -252,7 +247,6 @@ def test_merge_rerun_does_not_duplicate_issues(tmp_path: Path, audio_9min: Path)
     assert len(issues(ctx, job_id)) == 1
 
 
-@XFAIL_M3
 def test_auto_locale_mixed_detection_opens_language_issue(tmp_path: Path, audio_9min: Path) -> None:
     det = [{"language": lang, "probability": 0.8} for lang in ("zh", "en", "zh", "en", "ja")]
     ctx = make_ctx(tmp_path, {"detect": det})
@@ -262,7 +256,6 @@ def test_auto_locale_mixed_detection_opens_language_issue(tmp_path: Path, audio_
     assert job_state(ctx, job_id) == "completed_with_warnings"
 
 
-@XFAIL_M3
 def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path) -> None:
     ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 10_000, "kind": "repeat"}]})
     a = create(ctx, audio_9min)
@@ -274,13 +267,15 @@ def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path
         req = JobRequest(job.media_id, "en", "zh-CN", JobMode.subtitles, "fake", None)
         b = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
     summary = Worker(ctx, poll_s=0.1).run(until_idle=True)
-    assert summary.tasks_succeeded == 0 and summary.cache_hits > 0
+    with ctx.session() as s:
+        own = [t for t in job_tasks(s, b) if t.stage in ("translate", "build_subtitles")]
+    # only the new target's translation and subtitles run; ASR → sentences are cache hits
+    assert summary.tasks_succeeded == len(own) and summary.cache_hits > 0
     assert [i.code for i in issues(ctx, b)] == ["ASR_SUSPECT_HALLUCINATION"]
     assert job_state(ctx, b) == "completed_with_warnings"
 
 
 # ---------------------------------------------------------------- final-review fixes
-@XFAIL_M3
 def test_cache_donor_missing_an_output_role_is_not_reused(tmp_path: Path, audio_9min: Path) -> None:
     """An M1-era extract_audio (no audio_meta output) must not be reused by an M2 job."""
     ctx = make_ctx(tmp_path)
@@ -300,7 +295,6 @@ def test_cache_donor_missing_an_output_role_is_not_reused(tmp_path: Path, audio_
     assert job_state(ctx, b[0].id) == "completed"
 
 
-@XFAIL_M3
 def test_poison_task_fails_without_crashing_the_worker(tmp_path: Path, audio_9min: Path) -> None:
     from babelith.application.planning import new_task
     from babelith.domain.states import TaskState

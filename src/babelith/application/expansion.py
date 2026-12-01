@@ -37,6 +37,7 @@ from babelith.translate.doc import TranslationDoc, issues_from_translation
 from babelith.translate.units import SentencesDoc, batch_unit_key, batches
 
 TRANSCRIPT_UNIT = "transcript"
+SUBTITLES_UNIT = "subtitles"
 
 
 def chunk_unit_key(ordinal: int) -> str:
@@ -230,6 +231,26 @@ def sync_unit_issues(session: Session, ws: Workspace, task: Task) -> int:
     return len(specs)
 
 
+def sync_subtitle_issues(session: Session, ws: Workspace, task: Task) -> int:
+    """SUBTITLE_READABILITY (info, aggregated) from the subtitles report; never changes the
+    job's final state."""
+    try:
+        report = json.loads(_output_path(session, ws, task, "subtitles_report").read_text("utf-8"))
+        tgt = report["target"]
+        over, short, max_cps = int(tgt["over_cps"]), int(tgt["too_short"]), report["max_cps"]
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        msg = f"relatório de legendas ilegível: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    clear_issues(session, task.job_id, SUBTITLES_UNIT)
+    if over + short == 0:
+        return 0
+    msg = (f"{over} legendas acima de {max_cps} caracteres/s e {short} com menos de 1 s "
+           f"(de {tgt['cues']}); revise a leitura")  # fmt: skip
+    open_issue(session, task.job_id, unit_key=SUBTITLES_UNIT, code="SUBTITLE_READABILITY",
+               severity="info", message=msg)  # fmt: skip
+    return 1
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":
@@ -242,3 +263,5 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         expand_batches(session, task, load_sentences(session, ws, task), units_per_task(job))
     elif task.stage == "translate":
         sync_unit_issues(session, ws, task)
+    elif task.stage == "build_subtitles":
+        sync_subtitle_issues(session, ws, task)
