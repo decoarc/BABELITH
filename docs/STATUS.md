@@ -22,8 +22,8 @@
 
 | Comando | Resultado |
 |---|---|
-| `uv run pytest -m "ffmpeg or not ffmpeg"` | ver o relatório final da branch |
-| `uv run ruff check` / `ruff format --check` / `pyright` | ver o relatório final da branch |
+| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **411 passed, 1 skipped** (symlink sem privilégio; o caminho de junction é coberto) |
+| `uv run ruff check` / `ruff format --check` / `pyright` | exit 0 / exit 0 / 0 errors |
 
 ## Decisões
 

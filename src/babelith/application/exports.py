@@ -9,10 +9,12 @@ import re
 import unicodedata
 from pathlib import Path
 
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.jobs import JobConflict, get_job, job_tasks
+from babelith.asr.errors import validation_summary
 from babelith.asr.transcript import TranscriptDoc
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.infrastructure.artifacts import artifact_path
@@ -66,8 +68,12 @@ def export_job(session: Session, ws: Workspace, job_id: str, fmt: str) -> Path:
     try:
         locale = TranscriptDoc.model_validate_json(doc_path.read_text("utf-8")).locale
         data = srt.read_bytes()
+    except ValidationError as e:
+        msg = f"transcrição ilegível: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
     except (OSError, ValueError) as e:
-        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"transcrição ilegível: {e}") from e
+        msg = f"transcrição ilegível: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
     media = session.get(MediaAsset, job.media_id)
     assert media is not None
     course = session.get(Course, media.course_id) if media.course_id else None

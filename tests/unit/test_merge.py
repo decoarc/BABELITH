@@ -85,3 +85,25 @@ def test_cjk_text_preserved_exactly() -> None:
     a = result((0, 302_000), [(1_000, 3_000, raw)])
     m = merge_chunks(PLAN, [a, empty(PLAN, 1), empty(PLAN, 2)])
     assert m.segments[0].text_raw == raw
+
+
+def test_truncated_copy_at_read_edge_never_loses_words() -> None:
+    # A is cut at chunk 0's read end (302 000); B heard the rest. Similar text must not make
+    # the merge drop the words only B heard.
+    a = result((0, 302_000), [(297_000, 302_000, "so the light falls on the sphere and the")])
+    b = result(
+        (298_000, 602_000),
+        [(298_000, 304_000, "light falls on the sphere and the shadow side turns cold")],
+    )
+    m = merge_chunks(PLAN, [a, b, empty(PLAN, 2)])
+    joined = " ".join(s.text_raw for s in m.segments)
+    assert "shadow side turns cold" in joined
+    assert "so the light" in joined or m.conflicts  # nothing only A heard vanishes silently
+
+
+def test_dedup_prefers_the_copy_not_cut_by_a_read_edge() -> None:
+    a = result((0, 302_000), [(299_000, 302_000, "the shadow side")])  # cut at read end
+    b = result((298_000, 602_000), [(299_100, 301_900, "the shadow side")])
+    m = merge_chunks(PLAN, [a, b, empty(PLAN, 2)])
+    (only,) = m.segments
+    assert (only.chunk_ordinal, only.start_ms, only.end_ms) == (1, 299_100, 301_900)

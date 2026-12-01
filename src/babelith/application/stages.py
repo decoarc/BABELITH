@@ -15,6 +15,7 @@ from sqlalchemy.orm import Session
 
 from babelith.application.context import REPO_ROOT
 from babelith.asr.chunking import ChunkPlan, plan_chunks
+from babelith.asr.errors import validation_summary
 from babelith.asr.hallucination import load_phantom_phrases
 from babelith.asr.language import aggregate_language
 from babelith.asr.schema import (
@@ -43,15 +44,6 @@ from babelith.media.silence import detect_silences
 from babelith.util.hashing import sha256_file
 
 Output = tuple[str, Path, str, str]
-
-
-def validation_summary(e: ValidationError, limit: int = 5) -> str:
-    """Error locations and types only: pydantic's message embeds input values (lesson text)."""
-    parts = [
-        f"{'.'.join(str(x) for x in err['loc']) or '<raiz>'}: {err['type']}"
-        for err in e.errors(include_input=False, include_url=False)[:limit]
-    ]
-    return "; ".join(parts) + (f" (+{e.error_count() - limit})" if e.error_count() > limit else "")
 
 
 @dataclass
@@ -307,6 +299,15 @@ def run_merge_transcript(ctx: StageContext) -> StageOutcome:
          "speech_ms_total": sum(b - a for r in results for a, b in r.speech_ms or [])},
     )  # fmt: skip
 
+
+# output roles each stage must produce: a cached donor missing one is not reused
+STAGE_OUTPUT_ROLES: dict[str, frozenset[str]] = {
+    "extract_audio": frozenset({"audio_16k", "audio_meta"}),
+    "plan_chunks": frozenset({"chunk_plan"}),
+    "detect_language": frozenset({"language_detection"}),
+    "asr": frozenset({"asr_chunk"}),
+    "merge_transcript": frozenset({"transcript", "srt_source"}),
+}
 
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "extract_audio": run_extract_audio,

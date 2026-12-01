@@ -100,14 +100,14 @@ def test_sanitize_clamps_and_counts():
         ],  # fmt: skip
     )
     clean, fixed = sanitize_segments(raw)
-    assert fixed == 3  # two clamped, one zero-length dropped
+    assert fixed == 3  # two clamped, one zero-length widened to 1 ms (text never dropped)
     assert [(s.start_ms, s.end_ms) for s in clean.segments] == [
-        (2000, 2500), (2500, 2900), (5500, 6000)
+        (2000, 2500), (2500, 2900), (3000, 3001), (5500, 6000)
     ]  # fmt: skip
     ASRResult.model_validate(clean.model_dump())  # now passes the strict contract
 
 
-def test_sanitize_drops_segment_fully_outside_window():
+def test_sanitize_keeps_text_outside_window_at_the_edge():
     from babelith.asr.schema import sanitize_segments
 
     raw = ASRResult.model_construct(
@@ -115,7 +115,20 @@ def test_sanitize_drops_segment_fully_outside_window():
         segments=[ASRSegment(**seg(7000, 8000))],
     )
     clean, fixed = sanitize_segments(raw)
-    assert clean.segments == [] and fixed == 1
+    assert [(s.start_ms, s.end_ms, s.text) for s in clean.segments] == [(5999, 6000, "x")]
+    assert fixed == 1
+
+
+def test_sanitize_drops_only_empty_degenerate_segments():
+    from babelith.asr.schema import sanitize_segments
+
+    raw = ASRResult.model_construct(
+        **{**BASE, "window_ms": (2000, 6000), "speech_ms": None},
+        segments=[ASRSegment(**seg(3000, 3000, "  ")), ASRSegment(**seg(4000, 4000, "então"))],
+    )
+    clean, fixed = sanitize_segments(raw)
+    assert [(s.start_ms, s.end_ms, s.text) for s in clean.segments] == [(4000, 4001, "então")]
+    assert fixed == 2
 
 
 def test_empty_windowed_result_valid():

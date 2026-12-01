@@ -268,3 +268,79 @@ def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path
     assert summary.tasks_succeeded == 0 and summary.cache_hits > 0
     assert [i.code for i in issues(ctx, b)] == ["ASR_SUSPECT_HALLUCINATION"]
     assert job_state(ctx, b) == "completed_with_warnings"
+
+
+# ---------------------------------------------------------------- final-review fixes
+def test_cache_donor_missing_an_output_role_is_not_reused(tmp_path: Path, audio_9min: Path) -> None:
+    """An M1-era extract_audio (no audio_meta output) must not be reused by an M2 job."""
+    ctx = make_ctx(tmp_path)
+    a = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        ext = next(t for t in job_tasks(s, a) if t.stage == "extract_audio")
+        meta = s.scalars(
+            select(TaskOutput).where(TaskOutput.task_id == ext.id, TaskOutput.role == "audio_meta")
+        ).one()
+        s.delete(meta)
+        job = s.get(Job, a)
+        assert job is not None
+        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        b = create_job(s, req, ctx.profiles_dir, load_registry(ctx.engines_path), ctx.settings)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, b[0].id) == "completed"
+
+
+def test_poison_task_fails_without_crashing_the_worker(tmp_path: Path, audio_9min: Path) -> None:
+    from babelith.application.planning import new_task
+    from babelith.domain.states import TaskState
+
+    ctx = make_ctx(tmp_path)
+    legacy = create(ctx, audio_9min)
+    with ctx.session() as s:
+        job = s.get(Job, legacy)
+        assert job is not None
+        # an M1-shaped asr task (unit "full", no Chunk row): e.g. an old job retried after upgrade
+        poison = new_task(job, "asr", "fake_asr", "full", 3, TaskState.ready)
+        s.add(poison)
+        poison_id = poison.id
+    copy = tmp_path / "outra aula.mkv"
+    shutil.copy(audio_9min, copy)
+    other = create(ctx, copy)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)  # must not raise
+    with ctx.session() as s:
+        t = s.get(Task, poison_id)
+        assert t is not None and t.state == "failed" and t.last_error_code == "INVALID_INPUT"
+    assert job_state(ctx, other) == "completed"
+
+
+def test_occupancy_yield_runs_the_other_batch_first(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"delay_ms": 300})
+    ctx.settings.execution.stage_max_occupancy_minutes = 1e-6
+    a = create(ctx, audio_9min, profile="fake")
+    copy = tmp_path / "cópia.mkv"
+    shutil.copy(audio_9min, copy)
+    b = create(ctx, copy, profile="fake_b")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        b_extract = next(t for t in job_tasks(s, b) if t.stage == "extract_audio")
+    last_a_chunk = asr_tasks(ctx, a)[-1]
+    # job B is not starved behind every chunk of job A
+    assert (
+        first_attempt(ctx, b_extract.id).started_at < first_attempt(ctx, last_a_chunk.id).started_at
+    )
+
+
+def test_corrupt_transcript_error_has_no_lesson_text(tmp_path: Path, audio_9min: Path) -> None:
+    from babelith.domain.errors import BabelithError
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    path = job_output(ctx, job_id, "transcript")
+    bad = {"schema_version": 1, "segments": [{"text_raw": "segredo da aula"}]}
+    path.write_text(json.dumps(bad), encoding="utf-8")
+    with ctx.session() as s:
+        merge = next(t for t in job_tasks(s, job_id) if t.stage == "merge_transcript")
+        with pytest.raises(BabelithError) as e:
+            sync_transcript_issues(s, ctx.ws, merge)
+    assert "segredo" not in e.value.message

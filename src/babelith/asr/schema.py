@@ -80,8 +80,12 @@ def _clean(segments: list[ASRSegment], lo: int, hi: int) -> tuple[list[ASRSegmen
     for s in segments:
         start, end = max(lo, min(s.start_ms, hi)), max(lo, min(s.end_ms, hi))
         if end <= start:
-            fixed += 1
-            continue
+            if not s.text.strip():
+                fixed += 1
+                continue  # empty and degenerate: nothing to lose
+            # keep the words with the smallest valid span inside the window (spec §5.2:
+            # never drop recognised text silently; the count goes to the chunk metrics)
+            start, end = (start, start + 1) if start < hi else (hi - 1, hi)
         if (start, end) != (s.start_ms, s.end_ms):
             fixed += 1
             s = s.model_copy(update={"start_ms": start, "end_ms": end, "words": None})

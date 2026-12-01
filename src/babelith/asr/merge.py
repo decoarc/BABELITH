@@ -71,6 +71,20 @@ def merge_chunks(plan: ChunkPlan, results: Sequence[ASRResult]) -> MergeResult:
                     s.compression_ratio, s.no_speech_prob,
                 ))  # fmt: skip
     kept.sort(key=lambda m: (m.start_ms, m.end_ms, m.chunk_ordinal))
+    reads = {c.ordinal: c.read for c in plan.chunks}
+
+    def truncated(m: MergedSegment) -> bool:
+        """Touches an interior read edge of its chunk: the audio was cut mid-speech there."""
+        lo, hi = reads[m.chunk_ordinal]
+        return (lo > 0 and m.start_ms <= lo) or (hi < plan.duration_ms and m.end_ms >= hi)
+
+    def covered(dropped: MergedSegment, keeper: MergedSegment) -> bool:
+        """Dropping ``dropped`` loses nothing: same words, or no time the keeper misses."""
+        if _key(dropped.text_raw) in _key(keeper.text_raw):
+            return True
+        return (keeper.start_ms - dropped.start_ms <= CONFLICT_MIN_OVERLAP_MS
+                and dropped.end_ms - keeper.end_ms <= CONFLICT_MIN_OVERLAP_MS)  # fmt: skip
+
     out: list[MergedSegment] = []
     conflicts: list[BoundaryConflict] = []
     for seg in kept:
@@ -79,9 +93,19 @@ def merge_chunks(plan: ChunkPlan, results: Sequence[ASRResult]) -> MergeResult:
             overlap = min(prev.end_ms, seg.end_ms) - max(prev.start_ms, seg.start_ms)
             if overlap > CONFLICT_MIN_OVERLAP_MS:
                 if similar(prev.text_raw, seg.text_raw):
-                    if "dedup_overlap" not in prev.flags:
-                        prev.flags.append("dedup_overlap")
-                    continue
+                    # keep the copy not cut by a read edge; else the longer one; else the earlier
+                    keeper, dropped = prev, seg
+                    if (truncated(prev), -(prev.end_ms - prev.start_ms)) > (
+                        truncated(seg),
+                        -(seg.end_ms - seg.start_ms),
+                    ):
+                        keeper, dropped = seg, prev
+                    if covered(dropped, keeper):
+                        if "dedup_overlap" not in keeper.flags:
+                            keeper.flags.append("dedup_overlap")
+                        out[-1] = keeper
+                        continue
+                # divergent, or similar but each copy holds words the other lacks: keep both
                 conflicts.append(BoundaryConflict(
                     max(prev.start_ms, seg.start_ms), min(prev.end_ms, seg.end_ms),
                     (prev.chunk_ordinal, seg.chunk_ordinal),

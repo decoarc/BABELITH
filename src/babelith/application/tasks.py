@@ -343,7 +343,15 @@ def update_job_completion(session: Session, job_id: str) -> None:
     session.flush()
 
 
-def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: str) -> bool:
+def try_cache_hit(
+    session: Session,
+    ws: Workspace,
+    claim: Claim,
+    fingerprint: str,
+    required_roles: frozenset[str] = frozenset(),
+) -> bool:
+    """Reuse a succeeded task with the same fingerprint whose outputs are intact and cover
+    ``required_roles`` (a donor from an older output contract, e.g. M1, is not reused)."""
     task = session.get(Task, claim.task_id)
     if task is None:
         return False
@@ -359,6 +367,8 @@ def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: st
         outs = session.scalars(select(TaskOutput).where(TaskOutput.task_id == donor.id)).all()
         arts = [(o, session.get(Artifact, o.artifact_id)) for o in outs]
         if not arts or any(a is None or not verify(session, ws, a) for _, a in arts):
+            continue
+        if not required_roles <= {o.role for o, _ in arts}:
             continue
         owned = _still_owned(session, claim)
         if owned is None:

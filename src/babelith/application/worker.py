@@ -15,6 +15,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, TypeVar
 
 from sqlalchemy import select
@@ -27,6 +28,7 @@ from babelith.application.planning import stage_params
 from babelith.application.stages import (
     PHANTOMS_PATH,
     STAGE_EXECUTORS,
+    STAGE_OUTPUT_ROLES,
     StageContext,
     chunk_of,
     stage_inputs,
@@ -49,7 +51,7 @@ from babelith.domain.states import DesiredState, JobState, TaskState
 from babelith.engines.contracts import EngineDescriptor
 from babelith.engines.registry import load_registry, require_engine, require_model
 from babelith.engines.supervisor import EngineError, EngineRuntime
-from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.infrastructure.db.models import Chunk, Job, MediaAsset, Task
 from babelith.infrastructure.lock import WorkerLock
 from babelith.util.canonical import canonical_json
 from babelith.util.hashing import sha256_file, sha256_hex
@@ -125,6 +127,7 @@ class Worker:
         self._cache_hits = 0
         self._disk_low_seen = False
         self._snapshots: dict[str, dict[str, Any]] = {}
+        self._yield_from: str | None = None
 
     # ------------------------------------------------------------------ queue view
     def _ready(self, engine_id: str | None = None) -> list[tuple[Task, Job]]:
@@ -203,7 +206,12 @@ class Worker:
             idle_sleep = self.poll_s
             while True:
                 try:
-                    key = choose_batch(self._db(self._ready), self._key_of)
+                    ready = self._db(self._ready)
+                    if self._yield_from is not None:
+                        others = [tj for tj in ready if self._key_of(*tj) != self._yield_from]
+                        ready = others or ready
+                        self._yield_from = None
+                    key = choose_batch(ready, self._key_of)
                     if key is None:
                         if until_idle and not self._db(self._has_pending_work):
                             break
@@ -260,6 +268,7 @@ class Worker:
                 if time.monotonic() >= deadline:
                     # yield only if another batch is waiting; otherwise keep the model loaded
                     if any(self._key_of(*tj) != key for tj in self._ready()):
+                        self._yield_from = key  # the next pick must be another batch
                         break
                     deadline = time.monotonic() + occupancy_s
                 runtime = self._run_task(ready[0][0].id, desc, runtime)
@@ -327,9 +336,26 @@ class Worker:
         with self.ctx.session() as s:
             claim = start_task(s, ws, task_id, self.session_id, self.ctx.settings.execution,
                                self.now())  # fmt: skip
-            if claim is None:
-                return runtime
-            task = s.get(Task, task_id)
+        if claim is None:
+            return runtime
+        try:
+            prepared = self._prepare(claim, desc)
+        except BabelithError as e:  # a poison task must not take the whole worker down
+            code, message = e.code, e.message
+            log.error("falha ao preparar a task", extra={"task": task_id, "code": str(code)})
+            self._db(lambda: self._fail_in_session(claim, code, message))
+            return runtime
+        if prepared is None:
+            self._cache_hits += 1
+            return runtime
+        task, job, media, params, ins, chunk, fp = prepared
+        return self._execute(claim, desc, runtime, task, job, media, params, ins, chunk, fp)
+
+    def _prepare(self, claim: Claim, desc: EngineDescriptor) -> tuple[Any, ...] | None:
+        """Inputs and fingerprint of a claimed task; None when it was satisfied from cache."""
+        ws = self.ctx.ws
+        with self.ctx.session() as s:
+            task = s.get(Task, claim.task_id)
             assert task is not None
             job = s.get(Job, task.job_id)
             assert job is not None
@@ -354,9 +380,26 @@ class Worker:
                 task.stage, desc, hashes, params,
                 model=(model["model_id"], model["model_revision"]) if model else None,
             )  # fmt: skip
-            if try_cache_hit(s, ws, claim, fp):
-                self._cache_hits += 1
-                return runtime
+            roles = STAGE_OUTPUT_ROLES.get(task.stage, frozenset())
+            if try_cache_hit(s, ws, claim, fp, roles):
+                return None
+            return task, job, media, params, ins, chunk, fp
+
+    def _execute(
+        self,
+        claim: Claim,
+        desc: EngineDescriptor,
+        runtime: EngineRuntime | None,
+        task: Task,
+        job: Job,
+        media: MediaAsset,
+        params: dict[str, Any],
+        ins: dict[str, tuple[Path, str]],
+        chunk: Chunk | None,
+        fp: str,
+    ) -> EngineRuntime | None:
+        ws = self.ctx.ws
+        task_id = task.id
         watcher_stop = threading.Event()
         holder: list[EngineRuntime | None] = [runtime]
         watcher = threading.Thread(

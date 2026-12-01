@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from babelith.media.silence import detect_silences
+from babelith.media.silence import build_silence_args, detect_silences
 
 
 def _wav(path: Path, filtergraph: str) -> Path:
@@ -42,3 +42,9 @@ def test_trailing_silence_closes_at_duration(tmp_path: Path) -> None:
     wav = _wav(tmp_path / "fim.wav", graph)
     (s, e), *_ = detect_silences(wav)
     assert abs(s - 1000) <= 100 and e == 3000
+
+
+def test_silence_args_follow_ffmpeg_rules() -> None:
+    args = build_silence_args(Path("a 明.wav"), -35, 300)
+    assert args[0] == "ffmpeg" and "-nostdin" in args and "-n" in args and "-y" not in args
+    assert "silencedetect=noise=-35dB:d=0.300" in args
