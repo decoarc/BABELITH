@@ -40,5 +40,9 @@ def test_settings_file_overrides(tmp_path: Path) -> None:
 
 
 def test_profiles_load() -> None:
-    assert load_profile("fake", PROFILES).stages == {"extract_audio": "ffmpeg", "asr": "fake_asr"}
+    assert load_profile("fake", PROFILES).stages == {
+        "extract_audio": "ffmpeg",
+        "asr": "fake_asr",
+        "translate": "fake_mt",
+    }
     assert load_profile("balanced", PROFILES).stages["asr"] == "faster_whisper"

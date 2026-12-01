@@ -12,11 +12,15 @@ class _Contract(BaseModel):
 
 
 class ModelSpec(_Contract):
-    """A loadable model. ``dir`` is relative to ``<workspace>/models``; "" means no weights."""
+    """A loadable model. ``dir`` is relative to ``<workspace>/models``; "" means no weights.
+
+    ``marker`` is the file whose presence proves the weights are provisioned.
+    """
 
     model_id: str
     model_revision: str
     dir: str
+    marker: str = "model.bin"
     license_status: Literal["ok", "non_commercial", "unknown"] = "unknown"
 
 

@@ -65,3 +65,47 @@ engines:
         model_revision: d90ca5fe260221311c53c58e660288d3deb8d356
         dir: faster-whisper-tiny
         license_status: ok
+  fake_mt:
+    engine_id: fake_mt
+    engine_version: "1"
+    model_id: fake
+    model_revision: "0"
+    kind: runtime
+    stage: translate
+    gpu: false
+    runtime: fake
+    entry: fake_mt.py
+    launcher: core
+    languages: [en, zh, pt]
+    capabilities: [translate, terminology, background]
+    license_status: ok
+    status: validated
+    models:
+      fake: {model_id: fake, model_revision: "0", dir: "", license_status: ok}
+  hy_mt2:
+    engine_id: hy_mt2
+    engine_version: "2"
+    kind: runtime
+    stage: translate
+    gpu: true
+    device: cuda
+    runtime: hy_mt2
+    entry: hy_engine.py
+    launcher: uv
+    languages: [en, zh, pt]
+    capabilities: [translate, terminology, background]
+    license_status: ok
+    status: validated
+    models:
+      hy-mt2-7b:
+        model_id: hy-mt2-7b
+        model_revision: 9b0eb4e8f001def3e5ff6469a0ac96fdb39ec223
+        dir: hy-mt2-7b
+        marker: config.json
+        license_status: ok
+      hy-mt2-1.8b:
+        model_id: hy-mt2-1.8b
+        model_revision: 9a341cd1b679d3efd23b46e847b01745a71ed792
+        dir: hy-mt2-1.8b
+        marker: config.json
+        license_status: ok

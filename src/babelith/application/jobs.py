@@ -21,6 +21,7 @@ from babelith.domain.locale import normalize_locale
 from babelith.domain.states import DesiredState, JobMode, JobState, TaskState
 from babelith.engines.contracts import EngineDescriptor, ModelSpec
 from babelith.engines.registry import require_model
+from babelith.glossary import Glossary, load_glossary
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import Artifact, Job, MediaAsset, Task, TaskOutput
 from babelith.infrastructure.workspace import Workspace
@@ -28,6 +29,8 @@ from babelith.util.canonical import canonical_json
 from babelith.util.hashing import config_hash, sha256_hex
 
 EXIT_CONFLICT = 5
+DEFAULT_GLOSSARIES_DIR = Path(__file__).resolve().parents[3] / "config" / "glossaries"
+NO_GLOSSARY = "none"
 _TERMINAL_TASK = {TaskState.succeeded, TaskState.failed, TaskState.cancelled}
 
 
@@ -44,6 +47,7 @@ class JobRequest:
     mode: JobMode
     profile_name: str
     idempotency_key: str | None
+    glossary_id: str | None = None  # None: the profile's; "none": no glossary
 
 
 def _normalized(req: JobRequest) -> JobRequest:
@@ -54,12 +58,15 @@ def _normalized(req: JobRequest) -> JobRequest:
         mode=JobMode(req.mode),
         profile_name=req.profile_name,
         idempotency_key=req.idempotency_key,
+        glossary_id=req.glossary_id,
     )
 
 
 def _request_hash(req: JobRequest) -> str:
     data = asdict(req)
     data.pop("idempotency_key")
+    if data["glossary_id"] is None:  # hashes of pre-M3 jobs stay valid
+        data.pop("glossary_id")
     data["mode"] = str(req.mode)
     return sha256_hex(canonical_json(data))
 
@@ -81,6 +88,56 @@ def resolve_models(
     return out
 
 
+def _lang(locale: str) -> str:
+    return locale.split("-")[0].lower()
+
+
+def check_languages(
+    engines: dict[str, EngineDescriptor], source_locale: str, target_locale: str
+) -> None:
+    """UNSUPPORTED_LANGUAGE when the asr/translate engines do not declare the language."""
+    checks: list[tuple[str, str]] = [("translate", target_locale)]
+    if source_locale != "auto":
+        checks += [("asr", source_locale), ("translate", source_locale)]
+    for stage, locale in checks:
+        desc = engines.get(stage)
+        if desc is not None and desc.languages and _lang(locale) not in desc.languages:
+            raise BabelithError(
+                ErrorCode.UNSUPPORTED_LANGUAGE,
+                f"idioma {locale!r} não suportado pela engine {desc.engine_id!r} ({stage})",
+                {"engine_id": desc.engine_id, "stage": stage, "locale": locale},
+            )
+
+
+def resolve_glossary(
+    profile: Profile, glossary_id: str | None, target_locale: str, glossaries_dir: Path
+) -> Glossary | None:
+    """The job's glossary: explicit id, else the profile's; "none" disables it.
+
+    The profile's glossary applies only to its own target locale; an explicit one in another
+    locale is an error.
+    """
+    gid = glossary_id
+    explicit = gid is not None
+    if gid is None:
+        gid = profile.params.get("glossary", {}).get("id")
+    if gid is None or gid == NO_GLOSSARY:
+        return None
+    path = glossaries_dir / f"{gid}.yaml"
+    if not gid.replace("-", "").replace("_", "").isalnum() or not path.is_file():
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"glossário desconhecido: {gid!r}")
+    glossary = load_glossary(path)
+    if normalize_locale(glossary.locale) != target_locale:
+        if not explicit:
+            return None
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT,
+            f"glossário {gid!r} é para {glossary.locale}, não {target_locale} "
+            "(use --glossary none ou outro glossário)",
+        )
+    return glossary
+
+
 def get_job(session: Session, job_id: str) -> Job:
     job = session.get(Job, job_id)
     if job is None:
@@ -96,6 +153,7 @@ def create_job(
     settings: Settings,
     *,
     models_root: Path | None = None,
+    glossaries_dir: Path = DEFAULT_GLOSSARIES_DIR,
 ) -> tuple[Job, bool]:
     req = _normalized(req)
     rhash = _request_hash(req)
@@ -111,12 +169,17 @@ def create_job(
         raise BabelithError(ErrorCode.INVALID_INPUT, f"mídia não encontrada: {req.media_id}")
     profile = load_profile(req.profile_name, profiles_dir)
     engines = resolve_engines(profile, registry)
+    check_languages(engines, req.source_locale, req.target_locale)
+    glossary = resolve_glossary(profile, req.glossary_id, req.target_locale, glossaries_dir)
     models = resolve_models(profile, engines, models_root)
     snapshot: dict[str, Any] = {
         "profile": profile.model_dump(),
         "settings": settings.model_dump(),
         "engines": {k: v.model_dump() for k, v in engines.items()},
         "models": {k: v.model_dump() for k, v in models.items()},
+        "glossary": None
+        if glossary is None
+        else {**glossary.model_dump(mode="json"), "content_hash": glossary.content_hash},
     }
     now = utcnow_iso()
     job = Job(

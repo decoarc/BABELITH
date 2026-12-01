@@ -50,7 +50,7 @@ def import_and_create(ctx: AppContext, media_file: Path, n_jobs: int = 1) -> lis
         media_id = import_media(s, media_file, recursive=False).items[0].media_id
         assert media_id is not None
         for i in range(n_jobs):
-            req = JobRequest(media_id, "en", ["pt-BR", "en", "es"][i], JobMode.subtitles,
+            req = JobRequest(media_id, "en", ["pt-BR", "en", "zh-CN"][i], JobMode.subtitles,
                              "fake", None)  # fmt: skip
             ids.append(create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id)
     return ids

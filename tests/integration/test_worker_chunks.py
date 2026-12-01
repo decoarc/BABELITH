@@ -262,7 +262,7 @@ def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path
     with ctx.session() as s:
         job = s.get(Job, a)
         assert job is not None
-        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        req = JobRequest(job.media_id, "en", "zh-CN", JobMode.subtitles, "fake", None)
         b = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
     summary = Worker(ctx, poll_s=0.1).run(until_idle=True)
     assert summary.tasks_succeeded == 0 and summary.cache_hits > 0
@@ -284,7 +284,7 @@ def test_cache_donor_missing_an_output_role_is_not_reused(tmp_path: Path, audio_
         s.delete(meta)
         job = s.get(Job, a)
         assert job is not None
-        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        req = JobRequest(job.media_id, "en", "zh-CN", JobMode.subtitles, "fake", None)
         b = create_job(s, req, ctx.profiles_dir, load_registry(ctx.engines_path), ctx.settings)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     assert job_state(ctx, b[0].id) == "completed"

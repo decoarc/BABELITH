@@ -101,3 +101,12 @@ def test_cli_jobs_errors(tmp_path: Path) -> None:
     assert _run(ws, "jobs", "create", "--media", mid, "--target", "xx-yy-zz-ww")[0] == 2
     assert _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--mode", "nope")[0] == 2
     assert _run(ws, "jobs", "status", "job_nope")[0] == 2
+
+
+def test_create_with_unsupported_language_exit2(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "ja", "--target", "pt-BR")
+    assert code == 2 and "UNSUPPORTED_LANGUAGE" in out
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "en", "--target", "pt-BR",
+                     "--glossary", "none", "--json")  # fmt: skip
+    assert code == 0, out

@@ -1,4 +1,6 @@
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fixtures.db import make_media
@@ -158,9 +160,12 @@ def test_status_has_no_text(db_session: Session, registry: dict[str, EngineDescr
         job_status(db_session, "job_nope")
 
 
-def _weights(root: Path, name: str = "large-v3") -> Path:
+def _weights(root: Path, name: str = "large-v3", hy: str | None = "hy-mt2-7b") -> Path:
     (root / name).mkdir(parents=True)
     (root / name / "model.bin").write_bytes(b"x")
+    if hy is not None:
+        (root / hy).mkdir(parents=True)
+        (root / hy / "config.json").write_text("{}")
     return root
 
 
@@ -196,3 +201,75 @@ def test_create_job_plans_m2_pipeline(
     )  # fmt: skip
     st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
     assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending"}
+
+
+def _zh(
+    m_id: str,
+    profile: str = "fake",
+    glossary: str | None = None,
+    source: str = "zh-CN",
+    target: str = "pt-BR",
+) -> JobRequest:
+    return JobRequest(m_id, source, target, JobMode.subtitles, profile, None, glossary)
+
+
+def _snap(job: Job) -> dict[str, Any]:
+    return json.loads(job.profile_snapshot_json)
+
+
+def test_unsupported_source_language_rejected(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    for req in (_zh(m.id, source="ja"), _zh(m.id, target="fr")):
+        with pytest.raises(BabelithError) as e:
+            _create(db_session, registry, req)
+        assert e.value.code is ErrorCode.UNSUPPORTED_LANGUAGE
+    assert db_session.scalar(select(func.count()).select_from(Job)) == 0
+
+
+def test_glossary_from_profile_in_snapshot(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _zh(m.id))
+    g = _snap(job)["glossary"]
+    assert g["id"] == "digital-painting-en-zh-ptbr" and g["version"] >= 1
+    assert len(g["content_hash"]) == 64 and g["locale"] == "pt-BR"
+    assert any(e["source"] == "线稿" for e in g["entries"])
+
+
+def test_glossary_override_and_none(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _zh(m.id, glossary="none"))
+    assert _snap(job)["glossary"] is None
+    job2, _ = _create(db_session, registry, _zh(m.id, glossary="digital-painting-en-zh-ptbr"))
+    assert _snap(job2)["glossary"]["id"] == "digital-painting-en-zh-ptbr"
+    assert job.request_hash != job2.request_hash
+    with pytest.raises(BabelithError) as e:
+        _create(db_session, registry, _zh(m.id, glossary="nope"))
+    assert e.value.code is ErrorCode.INVALID_INPUT
+
+
+def test_glossary_locale_mismatch_rejected(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    gid = "digital-painting-en-zh-ptbr"  # a pt-BR glossary
+    with pytest.raises(BabelithError) as e:
+        _create(db_session, registry, _zh(m.id, target="en", glossary=gid))
+    assert e.value.code is ErrorCode.INVALID_INPUT and "pt-BR" in e.value.message
+    job, _ = _create(db_session, registry, _zh(m.id, target="en"))  # profile default: skipped
+    assert job.target_locale == "en" and _snap(job)["glossary"] is None
+
+
+def test_balanced_requires_hy_mt2_weights(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    m = make_media(db_session)
+    with pytest.raises(BabelithError) as e:
+        create_job(db_session, _req(m.id, profile="balanced"), PROFILES, registry, Settings(),
+                   models_root=_weights(tmp_path, hy=None))  # fmt: skip
+    assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED

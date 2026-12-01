@@ -22,7 +22,7 @@ from babelith.engines.registry import require_engine
 from babelith.infrastructure.db.models import Job, Task, TaskDependency
 
 CPU_ENGINE = "builtin_cpu"
-PROFILE_STAGES = ("extract_audio", "asr")  # stages whose engine the profile chooses
+PROFILE_STAGES = ("extract_audio", "asr", "translate")  # stages whose engine the profile chooses
 
 
 @dataclass(frozen=True)

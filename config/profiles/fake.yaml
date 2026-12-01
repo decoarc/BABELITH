@@ -4,6 +4,7 @@ name: fake
 stages:
   extract_audio: ffmpeg
   asr: fake_asr
+  translate: fake_mt
 params:
   chunking:
     target_ms: 300000
@@ -11,3 +12,25 @@ params:
     overlap_ms: 2000
   asr:
     model: fake
+  sentences:
+    pause_ms: 700
+    min_ms: 1000
+    max_ms: 15000
+  translate:
+    model: fake
+    quantization: none
+    batch_size: 8
+    max_new_tokens: 512
+    seed: 1234
+    prompt: default
+    units_per_task: 40
+  subtitles:
+    max_lines: 2
+    max_chars: 42
+    max_chars_cjk: 16
+    max_cps: 17
+    min_ms: 1000
+    max_ms: 7000
+    extend_ms: 1000
+  glossary:
+    id: digital-painting-en-zh-ptbr
