@@ -103,7 +103,11 @@ def serve(handler: Handler) -> int:
             send("shutdown", rid, {})
             return 0
         if msg_type == "load" and not loaded:
-            meta = handler.load(payload)
+            try:
+                meta = handler.load(payload)
+            except EngineFailure as e:  # typed load failure: report it, then exit
+                send("error", rid, {"code": e.code, "message": e.message})
+                return 3
             loaded = True
             send("ready", rid, meta)
             interval = float(payload.get("heartbeat_s", 10))
