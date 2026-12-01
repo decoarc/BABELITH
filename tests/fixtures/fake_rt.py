@@ -50,9 +50,12 @@ def recv_until(p: subprocess.Popen[bytes], msg_type: str) -> dict[str, Any]:
         assert m["type"] in {"heartbeat", "progress"}, m
 
 
-def asr_request(rid: str, audio: Path, out: Path) -> dict[str, Any]:
-    return msg("request", rid, schema_version=1, audio_path=str(audio), locale="auto",
-               window_ms=None, params={}, output_path=str(out))  # fmt: skip
+def asr_request(
+    rid: str, audio: Path, out: Path, read_ms: tuple[int, int] = (0, 3_600_000)
+) -> dict[str, Any]:
+    return msg("request", rid, schema_version=1, kind="transcribe", audio_path=str(audio),
+               read_ms=list(read_ms), core_ms=list(read_ms), language=None, params={},
+               output_path=str(out))  # fmt: skip
 
 
 def write_wav_16k(path: Path, seconds: float) -> Path:

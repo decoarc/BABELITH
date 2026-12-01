@@ -6,7 +6,7 @@ from typing import Any
 
 import psutil
 import pytest
-from fixtures.fake_rt import wait_dead
+from fixtures.fake_rt import wait_dead, write_wav_16k
 
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode
@@ -21,8 +21,11 @@ FAKE_DESC = EngineDescriptor(
 FAST = ExecutionSettings(engine_heartbeat_seconds=0.2, engine_stall_timeout_seconds=1.0)
 
 
-def asr_payload(audio: Path, out: Path) -> dict[str, Any]:
-    return {"schema_version": 1, "audio_path": str(audio), "locale": "auto", "window_ms": None,
+def asr_payload(
+    audio: Path, out: Path, read_ms: tuple[int, int] = (0, 3_600_000)
+) -> dict[str, Any]:
+    return {"schema_version": 1, "kind": "transcribe", "audio_path": str(audio),
+            "read_ms": list(read_ms), "core_ms": list(read_ms), "language": None,
             "params": {}, "output_path": str(out)}  # fmt: skip
 
 
@@ -138,3 +141,21 @@ def test_missing_entry_script_is_engine_incompatible(ws: Workspace) -> None:
     with pytest.raises(EngineError) as e:
         EngineRuntime.start(desc, ws, FAST, "wks_t", {}, gpu_query=lambda: None)
     assert e.value.code is ErrorCode.ENGINE_INCOMPATIBLE
+
+
+def test_fake_transcribe_window_absolute_times(ws: Workspace, tmp_path: Path) -> None:
+    from babelith.asr.schema import ASRResult
+
+    wav = write_wav_16k(tmp_path / "a 明.wav", 10.0)
+    rt = start(ws, {"silent_ms": [[6000, 8000]]})
+    try:
+        out = tmp_path / "o.json"
+        rt.request(asr_payload(wav, out, (3000, 9000)))
+        r = ASRResult.model_validate_json(out.read_text("utf-8"))
+    finally:
+        rt.shutdown()
+    assert r.window_ms == (3000, 9000)
+    assert r.speech_ms == [(3000, 6000), (8000, 9000)]
+    assert [(s.start_ms, s.end_ms) for s in r.segments] == [
+        (3000, 4000), (4000, 6000), (8000, 9000)
+    ]  # fmt: skip

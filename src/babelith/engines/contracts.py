@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, Self
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, model_validator
 
 
 class _Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
+
+
+class ModelSpec(_Contract):
+    """A loadable model. ``dir`` is relative to ``<workspace>/models``; "" means no weights."""
+
+    model_id: str
+    model_revision: str
+    dir: str
+    license_status: Literal["ok", "non_commercial", "unknown"] = "unknown"
 
 
 class EngineDescriptor(_Contract):
@@ -31,14 +40,42 @@ class EngineDescriptor(_Contract):
     runtime: str | None = None
     entry: str | None = None
     launcher: Literal["core", "uv"] = "uv"
+    models: dict[str, ModelSpec] = {}
 
 
-class ASRRequest(_Contract):
+def _interval(v: tuple[int, int], name: str) -> tuple[int, int]:
+    if v[0] < 0 or v[1] <= v[0]:
+        raise ValueError(f"{name} inválido: {v}")
+    return v
+
+
+class ASRChunkRequest(_Contract):
+    """Transcribe one chunk (spec §5.2). Times are absolute ms in the 16 kHz WAV; the runtime
+    reads only ``read_ms`` and returns segments in absolute time."""
+
     schema_version: Literal[1]
+    kind: Literal["transcribe"]
     audio_path: str
-    locale: str
-    window_ms: tuple[int, int] | None
+    read_ms: tuple[int, int]
+    core_ms: tuple[int, int]
+    language: str | None
     params: dict[str, Any]
+    output_path: str
+
+    @model_validator(mode="after")
+    def _windows(self) -> Self:
+        _interval(self.read_ms, "read_ms")
+        _interval(self.core_ms, "core_ms")
+        if not (self.read_ms[0] <= self.core_ms[0] and self.core_ms[1] <= self.read_ms[1]):
+            raise ValueError("core_ms fora de read_ms")
+        return self
+
+
+class LanguageDetectRequest(_Contract):
+    schema_version: Literal[1]
+    kind: Literal["detect_language"]
+    audio_path: str
+    samples_ms: list[tuple[int, int]]
     output_path: str
 
 
@@ -104,7 +141,7 @@ class TTSResult(_Contract):
 
 
 class ASREngine(Protocol):
-    def transcribe(self, request: ASRRequest) -> ASRResponse: ...
+    def transcribe(self, request: ASRChunkRequest) -> ASRResponse: ...
 
 
 class TranslationEngine(Protocol):

@@ -38,6 +38,9 @@ class FakeASR:
         self.behavior = dict(payload.get("behavior") or {})
         meta: dict[str, Any] = {"engine_version": "1", "device": "cpu", "vram_mb": 0}
         time.sleep(float(self.behavior.get("load_delay_ms", 0)) / 1000)
+        if self.behavior.get("fail_load"):
+            code = str(self.behavior["fail_load"])
+            raise rt_protocol.EngineFailure(code, f"falha simulada no load: {code}")
         if self.behavior.get("spawn_grandchild"):
             flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             child = subprocess.Popen(
@@ -78,38 +81,96 @@ class FakeASR:
         while time.monotonic() - t0 < delay_s:
             progress(min(1.0, (time.monotonic() - t0) / delay_s), "fake")
             time.sleep(0.1)
+        if payload.get("kind") == "detect_language":
+            return self._detect(payload)
         return self._transcribe(payload)
+
+    @staticmethod
+    def _duration_ms(audio: Path) -> int:
+        try:
+            with wave.open(str(audio), "rb") as w:
+                return round(w.getnframes() * 1000 / w.getframerate())
+        except (OSError, EOFError, wave.Error) as e:
+            raise rt_protocol.EngineFailure("INVALID_INPUT", f"áudio ilegível: {e}") from e
+
+    def _silent(self) -> list[tuple[int, int]]:
+        return [(int(a), int(b)) for a, b in self.behavior.get("silent_ms") or []]
+
+    def _speech(self, lo: int, hi: int) -> list[tuple[int, int]]:
+        """``[lo, hi)`` minus the configured silent regions."""
+        out: list[tuple[int, int]] = []
+        cursor = lo
+        for a, b in sorted(self._silent()):
+            if b <= cursor or a >= hi:
+                continue
+            if a > cursor:
+                out.append((cursor, a))
+            cursor = max(cursor, b)
+        if cursor < hi:
+            out.append((cursor, hi))
+        return out
+
+    _INJECT_TEXT = {
+        "repeat": "isto é isto é isto é isto é",
+        "in_silence": "texto inventado no silêncio",
+        "phantom": "thanks for watching",
+        "out_of_window": "fora da janela",
+    }
 
     def _transcribe(self, payload: dict[str, Any]) -> dict[str, Any]:
         audio = Path(payload["audio_path"])
         out = Path(payload["output_path"])
-        try:
-            with wave.open(str(audio), "rb") as w:
-                duration_ms = round(w.getnframes() * 1000 / w.getframerate())
-        except (OSError, EOFError, wave.Error) as e:
-            raise rt_protocol.EngineFailure("INVALID_INPUT", f"áudio ilegível: {e}") from e
+        duration_ms = self._duration_ms(audio)
+        lo, hi = (int(x) for x in payload["read_ms"])
+        hi = min(hi, duration_ms)
+        speech = self._speech(lo, hi)
         segments: list[dict[str, Any]] = []
-        start = 0
-        while start < duration_ms:
-            end = min(start + 2000, duration_ms)
-            segments.append({"start_ms": start, "end_ms": end, "text": f"fake {len(segments)}"})
-            start = end
+        for k in range(lo // 2000, (hi + 1999) // 2000):
+            a, b = max(lo, k * 2000), min(hi, (k + 1) * 2000)
+            mid = (a + b) // 2
+            if b > a and any(s <= mid < e for s, e in speech):
+                segments.append({"start_ms": a, "end_ms": b, "text": f"fake {k}"})
+        for inj in self.behavior.get("inject") or []:
+            at, kind = int(inj["at_ms"]), str(inj["kind"])
+            if not lo <= at < hi:
+                continue
+            a, b = (hi - 500, hi + 700) if kind == "out_of_window" else (at, min(hi, at + 1500))
+            segments = [x for x in segments if not a <= (x["start_ms"] + x["end_ms"]) // 2 < b]
+            segments.append({"start_ms": a, "end_ms": b, "text": self._INJECT_TEXT[kind]})
+        segments.sort(key=lambda x: (x["start_ms"], x["end_ms"]))
         result = {
             "schema_version": 1, "engine_id": "fake_asr", "engine_version": "1",
             "model_id": "fake", "model_revision": "0", "device": "cpu", "compute_type": None,
-            "params": payload.get("params") or {}, "language_detected": None,
-            "language_probability": None, "audio_duration_ms": duration_ms,
+            "params": payload.get("params") or {},
+            "language_detected": payload.get("language") or self.behavior.get("language", "en"),
+            "language_probability": 0.99, "audio_duration_ms": duration_ms,
             "timing_granularity": "segment", "load_s": 0.0, "infer_s": 0.0,
-            "segments": segments,
+            "segments": segments, "window_ms": [lo, hi], "speech_ms": [list(x) for x in speech],
         }  # fmt: skip
-        tmp = out.with_name(out.name + ".partial")
-        tmp.write_text(json.dumps(result, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, out)
+        self._write(out, result)
         return {
             "output_path": str(out),
             "segments": len(segments),
             "audio_duration_ms": duration_ms,
         }
+
+    def _detect(self, payload: dict[str, Any]) -> dict[str, Any]:
+        out = Path(payload["output_path"])
+        self._duration_ms(Path(payload["audio_path"]))
+        answers = self.behavior.get("detect") or []
+        samples = []
+        for i, (a, b) in enumerate(payload["samples_ms"]):
+            ans = answers[i] if i < len(answers) else {"language": "en", "probability": 0.95}
+            samples.append({"window_ms": [a, b], "language": ans["language"],
+                            "probability": ans["probability"]})  # fmt: skip
+        self._write(out, {"schema_version": 1, "samples": samples})
+        return {"output_path": str(out), "samples": len(samples)}
+
+    @staticmethod
+    def _write(out: Path, data: dict[str, Any]) -> None:
+        tmp = out.with_name(out.name + ".partial")
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, out)
 
 
 if __name__ == "__main__":

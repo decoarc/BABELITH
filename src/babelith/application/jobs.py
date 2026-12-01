@@ -11,15 +11,19 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
+from babelith.application.issues import list_issues
 from babelith.application.planning import STAGE_ORDER, plan_tasks, resolve_engines
 from babelith.application.tasks import update_job_completion
-from babelith.config.settings import Settings, load_profile
+from babelith.config.settings import Profile, Settings, load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.locale import normalize_locale
 from babelith.domain.states import DesiredState, JobMode, JobState, TaskState
-from babelith.engines.contracts import EngineDescriptor
-from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.engines.contracts import EngineDescriptor, ModelSpec
+from babelith.engines.registry import require_model
+from babelith.infrastructure.artifacts import artifact_path
+from babelith.infrastructure.db.models import Artifact, Job, MediaAsset, Task, TaskOutput
+from babelith.infrastructure.workspace import Workspace
 from babelith.util.canonical import canonical_json
 from babelith.util.hashing import config_hash, sha256_hex
 
@@ -60,6 +64,23 @@ def _request_hash(req: JobRequest) -> str:
     return sha256_hex(canonical_json(data))
 
 
+def resolve_models(
+    profile: Profile, engines: dict[str, EngineDescriptor], models_root: Path | None
+) -> dict[str, ModelSpec]:
+    """Model of every stage whose engine declares models; MODEL_NOT_INSTALLED if absent."""
+    out: dict[str, ModelSpec] = {}
+    for stage, desc in engines.items():
+        if not desc.models:
+            continue
+        model_id = profile.params.get(stage, {}).get("model")
+        if not isinstance(model_id, str):
+            raise BabelithError(
+                ErrorCode.INVALID_INPUT, f"perfil {profile.name!r} sem params.{stage}.model"
+            )
+        out[stage], _ = require_model(desc, model_id, models_root)
+    return out
+
+
 def get_job(session: Session, job_id: str) -> Job:
     job = session.get(Job, job_id)
     if job is None:
@@ -73,6 +94,8 @@ def create_job(
     profiles_dir: Path,
     registry: dict[str, EngineDescriptor],
     settings: Settings,
+    *,
+    models_root: Path | None = None,
 ) -> tuple[Job, bool]:
     req = _normalized(req)
     rhash = _request_hash(req)
@@ -88,10 +111,12 @@ def create_job(
         raise BabelithError(ErrorCode.INVALID_INPUT, f"mídia não encontrada: {req.media_id}")
     profile = load_profile(req.profile_name, profiles_dir)
     engines = resolve_engines(profile, registry)
+    models = resolve_models(profile, engines, models_root)
     snapshot: dict[str, Any] = {
         "profile": profile.model_dump(),
         "settings": settings.model_dump(),
         "engines": {k: v.model_dump() for k, v in engines.items()},
+        "models": {k: v.model_dump() for k, v in models.items()},
     }
     now = utcnow_iso()
     job = Job(
@@ -195,11 +220,39 @@ def retry_job(session: Session, job_id: str) -> Job:
     return job
 
 
-def job_status(session: Session, job_id: str) -> dict[str, Any]:
+def _chunk_counts(tasks: list[Task]) -> dict[str, int]:
+    asr = [t for t in tasks if t.stage == "asr"]
+    return {
+        "total": len(asr),
+        "succeeded": sum(t.state == TaskState.succeeded for t in asr),
+        "running": sum(t.state == TaskState.running for t in asr),
+        "failed": sum(t.state == TaskState.failed for t in asr),
+    }
+
+
+def _outputs(session: Session, ws: Workspace | None, tasks: list[Task]) -> dict[str, str]:
+    if ws is None:
+        return {}
+    merge = next((t for t in tasks if t.stage == "merge_transcript"), None)
+    if merge is None or merge.state != TaskState.succeeded:
+        return {}
+    out: dict[str, str] = {}
+    rows = session.scalars(select(TaskOutput).where(TaskOutput.task_id == merge.id)).all()
+    for o in rows:
+        art = session.get(Artifact, o.artifact_id)
+        if art is not None and o.role == "srt_source":
+            out[o.role] = str(artifact_path(ws, art))
+    return out
+
+
+def job_status(session: Session, job_id: str, ws: Workspace | None = None) -> dict[str, Any]:
     job = get_job(session, job_id)
     tasks = job_tasks(session, job.id)
     done = sum(1 for t in tasks if t.state == TaskState.succeeded)
     return {
+        "chunks": _chunk_counts(tasks),
+        "issues_open": len(list_issues(session, job.id)),
+        "outputs": _outputs(session, ws, tasks),
         "id": job.id,
         "media_id": job.media_id,
         "state": job.state,
@@ -217,6 +270,7 @@ def job_status(session: Session, job_id: str) -> dict[str, Any]:
             {
                 "id": t.id,
                 "stage": t.stage,
+                "unit_key": t.unit_key,
                 "engine_id": t.engine_id,
                 "state": t.state,
                 "attempts": t.attempt_count,

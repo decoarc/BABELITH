@@ -4,7 +4,7 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 
 - Especificação: `docs/SPEC.md`
 - Estado atual: `docs/STATUS.md`
-- Plano em execução: `docs/superpowers/plans/2026-11-30-m1-fundacao.md`
+- Plano em execução: `docs/superpowers/plans/2026-11-30-m2-transcricao-robusta.md`
 
 ## Instalação
 
@@ -23,16 +23,18 @@ O workspace padrão é `%LOCALAPPDATA%\BABELITH`. Para usar outro, passe `--work
 
 O core não instala bibliotecas de IA nem baixa pesos. Cada engine tem seu runtime isolado em `runtimes/<nome>`.
 
-## Fluxo (M1)
+## Fluxo (M2: transcrição e SRT original)
 
 ```bash
 uv run babelith import "D:\Cursos\Pintura" --recursive
-uv run babelith jobs create --media <id> --source auto --target pt-BR --mode subtitles --profile fake
-uv run babelith worker run --until-idle
-uv run babelith jobs status <job-id> --json
+uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode subtitles --profile balanced
+uv run babelith worker run --until-idle        # GPU: rode no seu terminal
+uv run babelith jobs status <job-id>
+uv run babelith jobs issues <job-id>
+uv run babelith export <job-id> --format srt
 ```
 
-No M1, o pipeline vai só até a extração de áudio e um ASR fake. Engines reais entram a partir do M2.
+O perfil `balanced` usa o faster-whisper large-v3 com os pesos já provisionados no workspace; o `fast` usa o large-v3-turbo; o `fake` serve para testes sem GPU. Operação e issues: `docs/runbooks/m2-asr.md`.
 
 ## Desenvolvimento
 

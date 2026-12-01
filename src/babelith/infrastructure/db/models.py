@@ -158,3 +158,43 @@ class JobEvent(Base):
     event_type: Mapped[str] = mapped_column(String)
     payload_json: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String)
+
+
+class Chunk(Base):
+    """Checkpoint unit of ASR (spec §5.2): ``core`` intervals tile the media without gaps."""
+
+    __tablename__ = "chunk"
+    __table_args__ = (UniqueConstraint("job_id", "ordinal"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[str] = mapped_column(_fk("job.id"))
+    ordinal: Mapped[int] = mapped_column(Integer)
+    core_start_ms: Mapped[int] = mapped_column(Integer)
+    core_end_ms: Mapped[int] = mapped_column(Integer)
+    read_start_ms: Mapped[int] = mapped_column(Integer)
+    read_end_ms: Mapped[int] = mapped_column(Integer)
+    plan_hash: Mapped[str] = mapped_column(String)
+    task_id: Mapped[str] = mapped_column(_fk("task.id"))
+    created_at: Mapped[str] = mapped_column(String)
+
+
+class ReviewIssue(Base):
+    """Something a person should look at (spec §5.7). May hold a lesson excerpt: DB only."""
+
+    __tablename__ = "review_issue"
+    __table_args__ = (
+        UniqueConstraint("job_id", "unit_key", "code", "start_ms"),
+        Index(None, "job_id", "status"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True)
+    job_id: Mapped[str] = mapped_column(_fk("job.id"))
+    unit_key: Mapped[str] = mapped_column(String)
+    code: Mapped[str] = mapped_column(String)
+    severity: Mapped[str] = mapped_column(String)
+    message: Mapped[str] = mapped_column(Text)
+    excerpt: Mapped[str | None] = mapped_column(Text)
+    start_ms: Mapped[int | None] = mapped_column(Integer)
+    end_ms: Mapped[int | None] = mapped_column(Integer)
+    status: Mapped[str] = mapped_column(String)
+    resolution: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String)
+    updated_at: Mapped[str] = mapped_column(String)

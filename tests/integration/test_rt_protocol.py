@@ -67,3 +67,11 @@ def test_heartbeat_while_idle() -> None:
     assert time.monotonic() - t0 < 2
     send(p, msg("shutdown"))
     p.wait(10)
+
+
+def test_typed_load_failure_is_reported_then_exits() -> None:
+    p = spawn_fake()
+    send(p, msg("load", "l", heartbeat_s=5, behavior={"fail_load": "MODEL_NOT_INSTALLED"}))
+    err = recv_until(p, "error")
+    assert err["payload"]["code"] == "MODEL_NOT_INSTALLED" and err["request_id"] == "l"
+    assert p.wait(10) == 3

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -33,6 +34,12 @@ class AppContext:
             yield s
 
 
+def _profiles_override() -> Path | None:
+    """``BABELITH_PROFILES_DIR``: alternative profiles folder (development and tests)."""
+    value = os.environ.get("BABELITH_PROFILES_DIR")
+    return Path(value) if value else None
+
+
 def open_context(
     ws_override: Path | None,
     *,
@@ -46,7 +53,7 @@ def open_context(
         ws=ws,
         db=make_engine(ws.db_path),
         settings=load_settings(ws),
-        profiles_dir=profiles_dir or REPO_ROOT / "config" / "profiles",
+        profiles_dir=profiles_dir or _profiles_override() or REPO_ROOT / "config" / "profiles",
         engines_path=engines_path or REPO_ROOT / "config" / "engines.yaml",
         repo_root=REPO_ROOT,
     )

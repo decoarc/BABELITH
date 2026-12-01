@@ -3,11 +3,11 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from fixtures.db import make_media
+from fixtures.db import make_job, make_media, make_task
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from babelith.application.jobs import JobRequest, cancel_job, create_job, job_tasks, pause_job
+from babelith.application.jobs import cancel_job, job_tasks, pause_job
 from babelith.application.tasks import (
     commit_task,
     fail_task,
@@ -19,10 +19,15 @@ from babelith.application.tasks import (
 from babelith.config.settings import ExecutionSettings, Settings
 from babelith.domain.errors import ErrorCode
 from babelith.domain.ids import from_iso, utcnow
-from babelith.domain.states import JobMode
-from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path, promote
-from babelith.infrastructure.db.models import Artifact, Job, Task, TaskAttempt, TaskOutput
+from babelith.infrastructure.db.models import (
+    Artifact,
+    Job,
+    Task,
+    TaskAttempt,
+    TaskDependency,
+    TaskOutput,
+)
 from babelith.infrastructure.workspace import Workspace
 
 REPO = Path(__file__).resolve().parents[2]
@@ -42,10 +47,16 @@ def write(p: Path, data: bytes) -> Path:
 
 
 def new_job(s: Session, sha: str = "0" * 64) -> Job:
+    """A two-stage DAG (extract_audio → asr): these tests exercise generic task mechanics, not
+    the M2 pipeline shape (covered by test_jobs/test_expansion)."""
     m = make_media(s, sha=sha, path=f"C:/aula {sha[:4]} 明.mp4")
-    reg = load_registry(REPO / "config" / "engines.yaml")
-    req = JobRequest(m.id, "auto", "pt-BR", JobMode.subtitles, "fake", None)
-    job, _ = create_job(s, req, REPO / "config" / "profiles", reg, SETTINGS)
+    job = make_job(s, m.id)
+    first = make_task(s, job.id, stage="extract_audio", state="ready")
+    first.engine_id = "ffmpeg"
+    second = make_task(s, job.id, stage="asr", state="pending")
+    s.add(TaskDependency(task_id=second.id, depends_on_task_id=first.id))
+    job.progress_total = 2
+    s.flush()
     return job
 
 

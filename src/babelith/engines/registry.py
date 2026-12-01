@@ -9,7 +9,7 @@ import yaml
 from pydantic import BaseModel, ConfigDict
 
 from babelith.domain.errors import BabelithError, ErrorCode
-from babelith.engines.contracts import EngineDescriptor
+from babelith.engines.contracts import EngineDescriptor, ModelSpec
 
 
 class _RegistryFile(BaseModel):
@@ -41,3 +41,30 @@ def require_engine(registry: dict[str, EngineDescriptor], engine_id: str) -> Eng
             {"engine_id": engine_id},
         )
     return desc
+
+
+def require_model(
+    desc: EngineDescriptor, model_id: str, models_root: Path | None
+) -> tuple[ModelSpec, Path | None]:
+    """The registered model and its local directory; MODEL_NOT_INSTALLED if absent.
+
+    A model with ``dir == ""`` needs no weights (fake engines) and resolves to ``None``.
+    """
+    spec = desc.models.get(model_id)
+    if spec is None:
+        raise BabelithError(
+            ErrorCode.MODEL_NOT_INSTALLED,
+            f"modelo {model_id!r} não registrado para a engine {desc.engine_id!r}",
+            {"engine_id": desc.engine_id, "model_id": model_id},
+        )
+    if spec.dir == "":
+        return spec, None
+    path = models_root / spec.dir if models_root is not None else None
+    if path is None or not (path / "model.bin").is_file():
+        raise BabelithError(
+            ErrorCode.MODEL_NOT_INSTALLED,
+            f"pesos do modelo {model_id!r} ausentes em models/{spec.dir}: "
+            "provisione o modelo (nenhum download é automático)",
+            {"engine_id": desc.engine_id, "model_id": model_id},
+        )
+    return spec, path

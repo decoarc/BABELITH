@@ -1,0 +1,21 @@
+# Perfil fast (M0 §6, perfil (c)): faster-whisper large-v3-turbo, não batched, VAD, sem condicionamento.
+schema_version: 1
+name: fast
+stages:
+  extract_audio: ffmpeg
+  asr: faster_whisper
+params:
+  chunking:
+    target_ms: 300000
+    search_ms: 15000
+    overlap_ms: 2000
+  asr:
+    model: large-v3-turbo
+    compute_type: int8_float16
+    device: cuda
+    vad_filter: true
+    batched: false
+    condition_on_previous_text: false
+    beam_size: 5
+    initial_prompt:
+      zh: "以下是普通话的句子。"

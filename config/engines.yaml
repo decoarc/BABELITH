@@ -1,5 +1,4 @@
-# Registro de engines (spec §6.1/§6.4). Só metadados; pesos ficam no workspace.
-# M1: apenas FFmpeg (builtin) e o ASR fake. Engines reais entram a partir do M2.
+# Registro de engines (spec §6.1/§6.4). Só metadados; pesos ficam em <workspace>/models/<dir>.
 schema_version: 1
 engines:
   ffmpeg:
@@ -7,6 +6,14 @@ engines:
     engine_version: "9"
     kind: builtin
     stage: extract_audio
+    gpu: false
+    license_status: ok
+    status: validated
+  builtin_cpu:
+    engine_id: builtin_cpu
+    engine_version: "1"
+    kind: builtin
+    stage: cpu
     gpu: false
     license_status: ok
     status: validated
@@ -22,6 +29,39 @@ engines:
     entry: fake_engine.py
     launcher: core
     languages: [en, zh, pt]
-    capabilities: [segments]
+    capabilities: [segments, vad, detect_language]
     license_status: ok
     status: validated
+    models:
+      fake: {model_id: fake, model_revision: "0", dir: "", license_status: ok}
+      fake-b: {model_id: fake-b, model_revision: "0", dir: "", license_status: ok}
+  faster_whisper:
+    engine_id: faster_whisper
+    engine_version: "1.2.1"
+    kind: runtime
+    stage: asr
+    gpu: true
+    device: cuda
+    runtime: faster_whisper
+    entry: fw_engine.py
+    launcher: uv
+    languages: [en, zh, pt]
+    capabilities: [segments, vad, detect_language]
+    license_status: ok
+    status: validated
+    models:
+      large-v3:
+        model_id: large-v3
+        model_revision: edaa852ec7e145841d8ffdb056a99866b5f0a478
+        dir: large-v3
+        license_status: ok
+      large-v3-turbo:
+        model_id: large-v3-turbo
+        model_revision: 4df90f75321148c3a29a9e2351b7ddf8f5b115a8
+        dir: large-v3-turbo
+        license_status: ok
+      faster-whisper-tiny:
+        model_id: faster-whisper-tiny
+        model_revision: d90ca5fe260221311c53c58e660288d3deb8d356
+        dir: faster-whisper-tiny
+        license_status: ok

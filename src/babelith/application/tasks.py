@@ -19,6 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
+from babelith.application.expansion import after_success
+from babelith.application.issues import has_open_blockers, has_open_warnings
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode, is_retryable
 from babelith.domain.ids import from_iso, new_id, to_iso, utcnow_iso
@@ -256,6 +258,7 @@ def commit_task(
     _end_attempt(att, "succeeded", metrics=metrics)
     emit_event(session, job.id, "task_succeeded",
                {"stage": task.stage, "outputs": [a.sha256 for _, a in arts]}, task.id)  # fmt: skip
+    after_success(session, ws, task)
     update_job_completion(session, job.id)
     _rm(claim.work_dir)
     session.flush()
@@ -323,7 +326,13 @@ def update_job_completion(session: Session, job_id: str) -> None:
     elif job.state in _TERMINAL_JOB:
         pass
     elif tasks and all(t.state == TaskState.succeeded for t in tasks):
-        job.state = JobState.completed  # also from pausing/paused: nothing left to run
+        # also from pausing/paused: nothing left to run. Open issues decide the flavour.
+        if has_open_blockers(session, job_id):
+            job.state = JobState.needs_review
+        elif has_open_warnings(session, job_id):
+            job.state = JobState.completed_with_warnings
+        else:
+            job.state = JobState.completed
     elif not any(t.state in _OPEN_TASK for t in tasks) and any(
         t.state == TaskState.failed for t in tasks
     ):
@@ -334,7 +343,15 @@ def update_job_completion(session: Session, job_id: str) -> None:
     session.flush()
 
 
-def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: str) -> bool:
+def try_cache_hit(
+    session: Session,
+    ws: Workspace,
+    claim: Claim,
+    fingerprint: str,
+    required_roles: frozenset[str] = frozenset(),
+) -> bool:
+    """Reuse a succeeded task with the same fingerprint whose outputs are intact and cover
+    ``required_roles`` (a donor from an older output contract, e.g. M1, is not reused)."""
     task = session.get(Task, claim.task_id)
     if task is None:
         return False
@@ -351,6 +368,8 @@ def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: st
         arts = [(o, session.get(Artifact, o.artifact_id)) for o in outs]
         if not arts or any(a is None or not verify(session, ws, a) for _, a in arts):
             continue
+        if not required_roles <= {o.role for o, _ in arts}:
+            continue
         owned = _still_owned(session, claim)
         if owned is None:
             _abandon(session, claim)
@@ -363,6 +382,7 @@ def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: st
         _set_task(task, TaskState.succeeded)
         _end_attempt(att, "succeeded", metrics={"cache_hit": True, "donor_task": donor.id})
         emit_event(session, job.id, "cache_hit", {"stage": task.stage, "donor": donor.id}, task.id)
+        after_success(session, ws, task)
         update_job_completion(session, job.id)
         _rm(claim.work_dir)
         session.flush()

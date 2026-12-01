@@ -63,3 +63,28 @@ def video_no_audio(media_dir: Path) -> Path:
         str(out),
     )  # fmt: skip
     return out
+
+
+@pytest.fixture(scope="session")
+def video_delayed_audio(media_dir: Path) -> Path:
+    """3 s video whose 2 s audio track starts at 1.0 s (stream start_time > format start)."""
+    out = media_dir / "áudio atrasado 明.mkv"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=25",
+        "-itsoffset", "1.0",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=48000",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "flac",
+        str(out),
+    )  # fmt: skip
+    return out
+
+
+@pytest.fixture(scope="session")
+def audio_9min(media_dir: Path) -> Path:
+    """9 min audio-only lesson stand-in (tone, no silence): 3 forced chunks at target 180 s."""
+    out = media_dir / "aula longa 明.mkv"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=540:sample_rate=16000",
+        "-c:a", "flac", str(out),
+    )  # fmt: skip
+    return out

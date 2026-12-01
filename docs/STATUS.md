@@ -1,47 +1,42 @@
 # STATUS
 
-**Data:** 2026-11-30
-**Milestone:** M1 — fundação (branch `m1-fundacao`)
-**Gate do M1:** todos os itens técnicos PASS. A revisão final do branch foi feita e as correções importantes estão aplicadas. Aguarda a aprovação do usuário.
+**Data:** 2026-12-01
+**Milestone:** M2 — transcrição robusta (branch `m2-transcricao`)
+**Gate do M2:**
+- os itens verificáveis por teste automatizado estão em PASS;
+- o item "aula ≥ 3 h com dois kills" está `NOT_RUN` e aguarda a execução de `scripts/m2/gate_run.ps1` no terminal do usuário (GPU);
+- o smoke de GPU (`scripts/m2/smoke_fw.py`) também ainda não rodou.
 
-## Gate do M1 (spec §13)
+## Gate do M2 (spec §13)
 
 | Item do gate | Estado | Evidência |
 |---|---|---|
-| Fixture Unicode importada | PASS | `tests/integration/test_importing.py`, `tests/e2e/test_m1_cli_e2e.py`: `aula 1 — 明暗交界线 ação.mp4` em workspace `workspace 明暗 ação`, importado, processado e `completed` |
-| CLI funciona | PASS | e2e via `uv run babelith ...`: `import`, `jobs create/status`, `worker run`, com exit codes 0/3/4/5 conferidos |
-| DB migrável | PASS | `tests/integration/test_db.py`: upgrade, downgrade até base e upgrade de novo; o ORM bate com a migração (`compare_metadata == []`); FK, WAL e `busy_timeout` ativos |
-| Contratos e testes de idempotência/paths | PASS | idempotência: `test_jobs.py`, `test_task_lifecycle.py`, `test_artifacts.py`. Paths: `test_workspace.py` (traversal, absoluto, junction), `test_importing.py` (junction ignorada). Contratos: `test_engine_contracts.py`, `test_protocol.py` |
-| Instalação do core sem pesos | PASS | clone limpo + `uv sync` + `babelith doctor` com exit 0; nenhuma das libs torch, transformers, ctranslate2, faster-whisper, bitsandbytes ou onnxruntime instalada; `.venv` com 157 MB; `test_core_deps.py` |
-| Supervisor com runtime fake persistente (JSONL, Job Object, watchdog) | PASS | `test_supervisor.py` (11): poluição de stdout, travado → `TIMEOUT`, congelado → morto por heartbeat, crash, canal corrompido → `INVALID_OUTPUT`, erro tipado, cancelamento mata neto, liberação de VRAM. `test_proc.py::test_parent_death_kills_tree_via_job_object` **rodou** no Windows |
-| Lock de worker único testado no Windows | PASS | `test_lock.py` (segunda instância recusada, lock liberado na morte do dono); e2e com exit 4 e "já está em execução" |
+| Aula ≥ 3 h, interrupção em dois pontos, restart sem repetir chunks válidos | NOT_RUN (real) / PASS (fake) | `tests/e2e/test_m2_cli_e2e.py::test_kill_worker_twice_mid_asr_no_chunk_repeated`: CLI real, dois kills, chunks concluídos com 1 tentativa, gate avaliado (todos os checks em PASS); ensaio do `gate_run.ps1` com perfil fake em `docs/benchmarks/M2.md` |
+| Fronteiras, silêncio e offsets verificados | PASS (automatizado) | `test_chunking.py` (cobertura sem lacunas, snap em silêncio, overlap forçado), `test_silence.py`, `test_merge.py` (dedup por core, conflito, nada perdido), `test_worker_chunks.py` (chunk silencioso vazio e válido, `test_srt_shifted_by_timeline_offset` com áudio atrasado 1 s) |
+| Modelo ASR carregado uma vez por estágio | PASS (fake) | `test_worker_chunks.py`: um load para detect + todos os chunks; ocupação estourada não recarrega; modelos diferentes carregam separados |
+| Zero laços não sinalizados; nenhum texto em silêncio sem issue | PASS (fake) | `test_transcript.py`, `test_worker_chunks.py` (laço vira issue e fica no texto; texto em silêncio sai do SRT com issue); checks do `gate_report` |
+| Métricas registradas | NOT_RUN | `scripts/m2/gate_report.py` (RTF por chunk p50/p95, load_s, VRAM, issues, fronteiras) |
+| Runtime persistente real | PASS (CPU tiny) | `tests/integration/test_fw_runtime.py`: duas janelas num só load, tempos absolutos, VAD, silêncio vazio, detecção de idioma |
 
-**Kill/restart:**
-- `test_worker.py::test_kill_worker_mid_asr_then_resume`: o worker é morto no meio do ASR. A extração não reexecuta, a task de ASR fica `interrupted` e depois `succeeded`, e o runtime órfão morre.
-- `test_task_lifecycle.py`: crash entre o rename e o commit não duplica outputs.
-
-## Verificação (2026-11-30)
+## Verificação (2026-12-01)
 
 | Comando | Resultado |
 |---|---|
-| `uv run pytest -m "ffmpeg or not ffmpeg"` (2 rodadas) | exit 0, **283 passed, 1 skipped** |
-| `uv run ruff check` | exit 0 |
-| `uv run ruff format --check` | exit 0 |
-| `uv run pyright` | exit 0, 0 errors |
-
-O teste pulado é `test_safe_join_refuses_symlink_component`: a conta Windows não tem privilégio para criar symlink. O mesmo caminho é coberto por `test_safe_join_refuses_windows_junction`, que rodou.
+| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **411 passed, 1 skipped** (symlink sem privilégio; o caminho de junction é coberto) |
+| `uv run ruff check` / `ruff format --check` / `pyright` | exit 0 / exit 0 / 0 errors |
 
 ## Decisões
 
-- ADRs: `docs/adr/0001-m1-layout.md`, `0002-cli-exit-codes.md`, `0003-m1-scheduler-scope.md`.
-- Runbook: `docs/runbooks/m1-worker.md`.
-- No M1, o pipeline vai até extração de áudio real e ASR fake. O perfil `balanced` falha com `MODEL_NOT_INSTALLED` (exit 3) até as engines reais entrarem no M2.
+- ADR `docs/adr/0004-m2-asr-pipeline.md`.
+- Runbook `docs/runbooks/m2-asr.md`.
 
 ## Próxima tarefa
 
-1. Decisão do usuário sobre o merge do branch `m1-fundacao`.
-2. M2 — transcrição robusta (spec §13): runtime persistente do faster-whisper (perfil (c) do M0), chunks/VAD, checkpoints e aula ≥ 3 h com interrupção. Começa só com a aprovação do usuário.
+1. Usuário: rodar o smoke de GPU e o gate de 3 h (`docs/runbooks/m2-asr.md`) e colar o relatório em `docs/benchmarks/M2.md`.
+2. Revisão e merge do branch `m2-transcricao`.
+3. M3 — tradução contextual. Só começa com a aprovação do usuário.
 
 ## Histórico
 
 - **M0 — viabilidade:** gate PASS em 2026-11-30 (`docs/benchmarks/M0.md`). Decisão: construir o BABELITH e usar o pyVideoTrans só como referência.
+- **M1 — fundação:** gate PASS e merge em 2026-12-01 (PR #1).

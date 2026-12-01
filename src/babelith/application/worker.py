@@ -12,9 +12,10 @@ import random
 import shutil
 import threading
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any, TypeVar
 
 from sqlalchemy import select
@@ -23,7 +24,15 @@ from sqlalchemy.exc import OperationalError
 from babelith.application.context import AppContext
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
-from babelith.application.stages import STAGE_EXECUTORS, StageContext, stage_inputs
+from babelith.application.planning import stage_params
+from babelith.application.stages import (
+    PHANTOMS_PATH,
+    STAGE_EXECUTORS,
+    STAGE_OUTPUT_ROLES,
+    StageContext,
+    chunk_of,
+    stage_inputs,
+)
 from babelith.application.tasks import (
     Claim,
     RecoveryReport,
@@ -35,14 +44,17 @@ from babelith.application.tasks import (
     try_cache_hit,
     update_job_completion,
 )
+from babelith.asr.transcript import MERGE_ALGO_VERSION
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, to_iso, utcnow
 from babelith.domain.states import DesiredState, JobState, TaskState
 from babelith.engines.contracts import EngineDescriptor
-from babelith.engines.registry import load_registry, require_engine
+from babelith.engines.registry import load_registry, require_engine, require_model
 from babelith.engines.supervisor import EngineError, EngineRuntime
-from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.infrastructure.db.models import Chunk, Job, MediaAsset, Task
 from babelith.infrastructure.lock import WorkerLock
+from babelith.util.canonical import canonical_json
+from babelith.util.hashing import sha256_file, sha256_hex
 
 log = logging.getLogger("babelith.worker")
 T = TypeVar("T")
@@ -68,12 +80,29 @@ class _DiskSuspended(Exception):
 _DB_RETRIES = 6
 
 
-def choose_engine(ready: Sequence[tuple[Task, Job]]) -> str | None:
-    """Engine of the most urgent ready task: priority desc, then job FIFO, then task FIFO."""
+_LOAD_PARAMS = ("model", "compute_type", "device")
+
+
+def load_key(desc: EngineDescriptor, params: Mapping[str, Any]) -> str:
+    """Batch identity: tasks with the same key can share one loaded runtime (ADR 0004 §8)."""
+    if desc.kind != "runtime":
+        return desc.engine_id
+    load = {k: params.get(k) for k in _LOAD_PARAMS}
+    return f"{desc.engine_id}:{sha256_hex(canonical_json(load))[:16]}"
+
+
+def _urgency(tj: tuple[Task, Job]) -> tuple[int, str, str, str]:
+    task, job = tj
+    return (-task.priority, job.created_at, task.unit_key, task.created_at)
+
+
+def choose_batch(
+    ready: Sequence[tuple[Task, Job]], key_of: Callable[[Task, Job], str]
+) -> str | None:
+    """Key of the most urgent ready task: priority desc, job FIFO, unit_key, task FIFO."""
     if not ready:
         return None
-    task, _ = min(ready, key=lambda tj: (-tj[0].priority, tj[1].created_at, tj[0].created_at))
-    return task.engine_id
+    return key_of(*min(ready, key=_urgency))
 
 
 class Worker:
@@ -97,6 +126,8 @@ class Worker:
         self._failed = 0
         self._cache_hits = 0
         self._disk_low_seen = False
+        self._snapshots: dict[str, dict[str, Any]] = {}
+        self._yield_from: str | None = None
 
     # ------------------------------------------------------------------ queue view
     def _ready(self, engine_id: str | None = None) -> list[tuple[Task, Job]]:
@@ -175,15 +206,20 @@ class Worker:
             idle_sleep = self.poll_s
             while True:
                 try:
-                    engine_id = choose_engine(self._db(self._ready))
-                    if engine_id is None:
+                    ready = self._db(self._ready)
+                    if self._yield_from is not None:
+                        others = [tj for tj in ready if self._key_of(*tj) != self._yield_from]
+                        ready = others or ready
+                        self._yield_from = None
+                    key = choose_batch(ready, self._key_of)
+                    if key is None:
                         if until_idle and not self._db(self._has_pending_work):
                             break
                         self.sleep(idle_sleep)
                         idle_sleep = min(idle_sleep * 2, 10.0)
                         continue
                     idle_sleep = self.poll_s
-                    self._run_engine_batch(engine_id)
+                    self._run_engine_batch(key)
                 except _DiskSuspended:
                     suspended = True
                     log.warning("fila suspensa: espaço em disco abaixo do mínimo")
@@ -195,11 +231,26 @@ class Worker:
                     self.sleep(max(self.poll_s, 1.0))
         return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report, suspended)
 
-    def _run_engine_batch(self, engine_id: str) -> None:
+    def _key_of(self, task: Task, job: Job) -> str:
+        desc = self.registry.get(task.engine_id)
+        if desc is None:
+            return task.engine_id
+        snap: dict[str, Any] = self._snapshots.get(job.id) or json.loads(job.profile_snapshot_json)
+        self._snapshots[job.id] = snap
+        return load_key(desc, stage_params(snap, desc.stage))
+
+    def _ready_for(self, key: str) -> list[tuple[Task, Job]]:
+        return sorted((tj for tj in self._ready() if self._key_of(*tj) == key), key=_urgency)
+
+    def _run_engine_batch(self, key: str) -> None:
+        batch = self._ready_for(key)
+        if not batch:
+            return
+        engine_id = batch[0][0].engine_id
         try:
             desc = require_engine(self.registry, engine_id)
         except BabelithError as e:
-            for task, _ in self._ready(engine_id):
+            for task, _ in batch:
                 with self.ctx.session() as s:
                     claim = start_task(s, self.ctx.ws, task.id, self.session_id,
                                        self.ctx.settings.execution, self.now())  # fmt: skip
@@ -207,27 +258,50 @@ class Worker:
                         self._fail(s, claim, e.code, e.message)
             return
         runtime: EngineRuntime | None = None
-        deadline = time.monotonic() + self.ctx.settings.execution.stage_max_occupancy_minutes * 60
+        occupancy_s = self.ctx.settings.execution.stage_max_occupancy_minutes * 60
+        deadline = time.monotonic() + occupancy_s
         try:
-            while time.monotonic() < deadline:
-                ready = self._ready(engine_id)
+            while True:
+                ready = self._ready_for(key)
                 if not ready:
                     break
+                if time.monotonic() >= deadline:
+                    # yield only if another batch is waiting; otherwise keep the model loaded
+                    if any(self._key_of(*tj) != key for tj in self._ready()):
+                        self._yield_from = key  # the next pick must be another batch
+                        break
+                    deadline = time.monotonic() + occupancy_s
                 runtime = self._run_task(ready[0][0].id, desc, runtime)
         finally:
             if runtime is not None:
                 self._stop_runtime(runtime)
 
     # ------------------------------------------------------------------ one task
-    def _start_runtime(self, desc: EngineDescriptor, job: Job) -> EngineRuntime:
+    def _load_payload(self, desc: EngineDescriptor, job: Job) -> dict[str, Any]:
         snap: dict[str, Any] = json.loads(job.profile_snapshot_json)
-        params = snap.get("profile", {}).get("params", {}).get(desc.stage, {})
+        params = stage_params(snap, desc.stage)
+        payload: dict[str, Any] = {"behavior": params.get("behavior", {})}
+        if desc.models:
+            spec, path = require_model(desc, str(params.get("model")), self.ctx.ws.models_dir)
+            payload.update(
+                model_path=str(path) if path is not None else "", model_id=spec.model_id,
+                model_revision=spec.model_revision,
+                compute_type=params.get("compute_type"), device=params.get("device"),
+            )  # fmt: skip
+        return payload
+
+    def _start_runtime(self, desc: EngineDescriptor, job: Job) -> EngineRuntime:
         rt = EngineRuntime.start(
             desc, self.ctx.ws, self.ctx.settings.execution, self.session_id,
-            {"behavior": params.get("behavior", {})}, repo_root=self.ctx.repo_root,
+            self._load_payload(desc, job), repo_root=self.ctx.repo_root,
         )  # fmt: skip
+        info = {"engine_id": desc.engine_id, "pid": rt.pid}
+        loaded = {**info, "worker_session_id": self.session_id,
+                  "model_id": rt.ready_payload.get("model_id"),
+                  "load_s": rt.ready_payload.get("load_s")}  # fmt: skip
         with self.ctx.session() as s:
-            emit_event(s, job.id, "engine_started", {"engine_id": desc.engine_id, "pid": rt.pid})
+            emit_event(s, job.id, "engine_started", info)
+            emit_event(s, job.id, "engine_loaded", loaded)
         return rt
 
     def _stop_runtime(self, rt: EngineRuntime) -> None:
@@ -262,24 +336,70 @@ class Worker:
         with self.ctx.session() as s:
             claim = start_task(s, ws, task_id, self.session_id, self.ctx.settings.execution,
                                self.now())  # fmt: skip
-            if claim is None:
-                return runtime
-            task = s.get(Task, task_id)
+        if claim is None:
+            return runtime
+        try:
+            prepared = self._prepare(claim, desc)
+        except BabelithError as e:  # a poison task must not take the whole worker down
+            code, message = e.code, e.message
+            log.error("falha ao preparar a task", extra={"task": task_id, "code": str(code)})
+            self._db(lambda: self._fail_in_session(claim, code, message))
+            return runtime
+        if prepared is None:
+            self._cache_hits += 1
+            return runtime
+        task, job, media, params, ins, chunk, fp = prepared
+        return self._execute(claim, desc, runtime, task, job, media, params, ins, chunk, fp)
+
+    def _prepare(self, claim: Claim, desc: EngineDescriptor) -> tuple[Any, ...] | None:
+        """Inputs and fingerprint of a claimed task; None when it was satisfied from cache."""
+        ws = self.ctx.ws
+        with self.ctx.session() as s:
+            task = s.get(Task, claim.task_id)
             assert task is not None
             job = s.get(Job, task.job_id)
             assert job is not None
             media = s.get(MediaAsset, job.media_id)
             assert media is not None
             snap: dict[str, Any] = json.loads(job.profile_snapshot_json)
-            params: dict[str, Any] = snap.get("profile", {}).get("params", {}).get(task.stage, {})
+            params = stage_params(snap, task.stage)
             ins = stage_inputs(s, ws, task)
             hashes = {k: sha for k, (_, sha) in ins.items()} or {"source": media.sha256}
+            chunk = None
             if task.stage == "asr":
+                chunk = chunk_of(s, task)
                 hashes["locale"] = job.source_locale
-            fp = task_fingerprint(task.stage, desc, hashes, params)
-            if try_cache_hit(s, ws, claim, fp):
-                self._cache_hits += 1
-                return runtime
+                hashes["chunk"] = (f"{chunk.core_start_ms}-{chunk.core_end_ms}/"
+                                   f"{chunk.read_start_ms}-{chunk.read_end_ms}")  # fmt: skip
+            if task.stage == "merge_transcript":
+                hashes["locale"] = job.source_locale
+                hashes["phantoms"] = sha256_file(PHANTOMS_PATH)
+                hashes["merge_algo"] = str(MERGE_ALGO_VERSION)
+            model = snap.get("models", {}).get(desc.stage)
+            fp = task_fingerprint(
+                task.stage, desc, hashes, params,
+                model=(model["model_id"], model["model_revision"]) if model else None,
+            )  # fmt: skip
+            roles = STAGE_OUTPUT_ROLES.get(task.stage, frozenset())
+            if try_cache_hit(s, ws, claim, fp, roles):
+                return None
+            return task, job, media, params, ins, chunk, fp
+
+    def _execute(
+        self,
+        claim: Claim,
+        desc: EngineDescriptor,
+        runtime: EngineRuntime | None,
+        task: Task,
+        job: Job,
+        media: MediaAsset,
+        params: dict[str, Any],
+        ins: dict[str, tuple[Path, str]],
+        chunk: Chunk | None,
+        fp: str,
+    ) -> EngineRuntime | None:
+        ws = self.ctx.ws
+        task_id = task.id
         watcher_stop = threading.Event()
         holder: list[EngineRuntime | None] = [runtime]
         watcher = threading.Thread(
@@ -290,9 +410,15 @@ class Worker:
             if desc.kind == "runtime" and holder[0] is None:
                 holder[0] = self._start_runtime(desc, job)
             ctx = StageContext(ws, media, job, task, claim.work_dir,
-                               {k: p for k, (p, _) in ins.items()}, params, holder[0])  # fmt: skip
+                               {k: p for k, (p, _) in ins.items()}, params, holder[0],
+                               chunk)  # fmt: skip
             t0 = time.perf_counter()
-            outcome = STAGE_EXECUTORS[task.stage](ctx)
+            executor = STAGE_EXECUTORS.get(task.stage)
+            if executor is None:
+                raise BabelithError(
+                    ErrorCode.ENGINE_INCOMPATIBLE, f"estágio sem executor: {task.stage}"
+                )
+            outcome = executor(ctx)
             metrics = {**outcome.metrics, "wall_s": round(time.perf_counter() - t0, 3)}
             if self._db(lambda: self._commit(claim, outcome.outputs, fp, metrics)):
                 self._succeeded += 1

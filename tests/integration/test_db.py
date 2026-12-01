@@ -131,3 +131,18 @@ def test_transactions_take_the_write_lock_up_front(tmp_path: Path) -> None:
             other.commit()
         other.close()
     eng.dispose()
+
+
+def test_downgrade_0002_to_0001_drops_new_tables(tmp_path: Path) -> None:
+    db = tmp_path / "x.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert {"chunk", "review_issue"} <= set(inspect(c).get_table_names())
+    eng.dispose()
+    downgrade(db, "0001")
+    eng = make_engine(db)
+    with eng.connect() as c:
+        names = set(inspect(c).get_table_names())
+    eng.dispose()
+    assert "chunk" not in names and "review_issue" not in names and "job" in names

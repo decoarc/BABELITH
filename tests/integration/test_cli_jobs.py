@@ -4,6 +4,7 @@ from pathlib import Path
 from fixtures.db import make_media
 from typer.testing import CliRunner
 
+from babelith.application.issues import open_issue
 from babelith.cli import app
 from babelith.cli.common import open_context
 
@@ -45,6 +46,50 @@ def test_cli_jobs_flow(tmp_path: Path) -> None:
     assert _run(ws, "jobs", "retry", job["id"])[0] == 5  # não está failed
     assert _run(ws, "jobs", "cancel", job["id"])[0] == 0
     assert _run(ws, "jobs", "cancel", job["id"])[0] == 5
+
+
+def _job_with_issue(tmp_path: Path) -> tuple[Path, str]:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "zh-CN", "--target",
+                     "pt-BR", "--profile", "fake", "--json")  # fmt: skip
+    assert code == 0, out
+    job_id = json.loads(out)["id"]
+    ctx = open_context(ws)
+    with ctx.session() as s:
+        open_issue(s, job_id, unit_key="transcript", code="ASR_SUSPECT_HALLUCINATION",
+                   severity="warning", message="possível alucinação (REPEAT)",
+                   excerpt="嗯嗯嗯", start_ms=3_723_400, end_ms=3_725_000)  # fmt: skip
+    ctx.db.dispose()
+    return ws, job_id
+
+
+def test_jobs_issues_lists_open_issues_json(tmp_path: Path) -> None:
+    ws, job_id = _job_with_issue(tmp_path)
+    code, out = _run(ws, "jobs", "issues", job_id, "--json")
+    assert code == 0, out
+    (iss,) = json.loads(out)
+    assert iss["code"] == "ASR_SUSPECT_HALLUCINATION" and iss["severity"] == "warning"
+    assert iss["start_ms"] == 3_723_400 and iss["excerpt"] == "嗯嗯嗯"
+    code, out = _run(ws, "jobs", "issues", job_id)
+    assert code == 0 and "01:02:03" in out and "ASR_SUSPECT_HALLUCINATION" in out
+    assert _run(ws, "jobs", "issues", "job_nope")[0] == 2
+
+
+def test_status_reports_chunks_and_open_issues(tmp_path: Path) -> None:
+    ws, job_id = _job_with_issue(tmp_path)
+    code, out = _run(ws, "jobs", "status", job_id, "--json")
+    st = json.loads(out)
+    assert code == 0 and st["issues_open"] == 1
+    assert st["chunks"] == {"total": 0, "succeeded": 0, "running": 0, "failed": 0}
+    assert st["outputs"] == {}
+
+
+def test_export_before_transcript_is_conflict(tmp_path: Path) -> None:
+    ws, job_id = _job_with_issue(tmp_path)
+    code, out = _run(ws, "export", job_id, "--format", "srt")
+    assert code == 5 and "transcrição ainda não concluída" in out
+    code, out = _run(ws, "export", job_id, "--format", "vtt")
+    assert code == 2 and "não suportado" in out
 
 
 def test_cli_jobs_errors(tmp_path: Path) -> None:

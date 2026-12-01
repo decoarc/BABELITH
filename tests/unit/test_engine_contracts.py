@@ -5,7 +5,7 @@ import pytest
 from pydantic import ValidationError
 
 from babelith.domain.errors import BabelithError, ErrorCode
-from babelith.engines.contracts import ASRRequest, TTSRequest
+from babelith.engines.contracts import ASRChunkRequest, LanguageDetectRequest, TTSRequest
 from babelith.engines.registry import load_registry, require_engine
 
 ENGINES = Path(__file__).resolve().parents[2] / "config" / "engines.yaml"
@@ -18,7 +18,7 @@ def test_registry_and_require() -> None:
     assert reg["ffmpeg"].kind == "builtin" and reg["ffmpeg"].gpu is False
     assert all(d.local_only for d in reg.values())
     with pytest.raises(BabelithError) as e:
-        require_engine(reg, "faster_whisper")
+        require_engine(reg, "qwen3_asr")
     assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
 
 
@@ -33,14 +33,27 @@ def test_registry_rejects_unknown_fields(tmp_path: Path) -> None:
 
 def test_contract_forbids_extra() -> None:
     data: dict[str, Any] = {
-        "schema_version": 1, "audio_path": "a.wav", "locale": "en", "window_ms": None,
+        "schema_version": 1, "kind": "transcribe", "audio_path": "a.wav",
+        "read_ms": (0, 302_000), "core_ms": (0, 300_000), "language": "en",
         "params": {}, "output_path": "o.json",
     }  # fmt: skip
-    assert ASRRequest.model_validate(data).locale == "en"
+    assert ASRChunkRequest.model_validate(data).language == "en"
     with pytest.raises(ValidationError):
-        ASRRequest.model_validate({**data, "surprise": 1})
+        ASRChunkRequest.model_validate({**data, "surprise": 1})
     with pytest.raises(ValidationError):
-        ASRRequest.model_validate({**data, "schema_version": 2})
+        ASRChunkRequest.model_validate({**data, "schema_version": 2})
+    with pytest.raises(ValidationError):
+        ASRChunkRequest.model_validate({**data, "read_ms": (5, 1)})
+    with pytest.raises(ValidationError):  # core must lie inside read
+        ASRChunkRequest.model_validate({**data, "core_ms": (0, 303_000)})
+
+
+def test_language_detect_request() -> None:
+    r = LanguageDetectRequest(
+        schema_version=1, kind="detect_language", audio_path="a.wav",
+        samples_ms=[(0, 30_000)], output_path="o.json",
+    )  # fmt: skip
+    assert r.samples_ms == [(0, 30_000)]
 
 
 def test_tts_request_target_optional() -> None:

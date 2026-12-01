@@ -1,8 +1,13 @@
-# Perfil de teste do M1: FFmpeg real + ASR fake (runtimes/fake). Sem GPU, sem pesos.
+# Perfil de teste: FFmpeg real + ASR fake (runtimes/fake). Sem GPU, sem pesos.
 schema_version: 1
 name: fake
 stages:
   extract_audio: ffmpeg
   asr: fake_asr
 params:
-  asr: {}
+  chunking:
+    target_ms: 300000
+    search_ms: 15000
+    overlap_ms: 2000
+  asr:
+    model: fake

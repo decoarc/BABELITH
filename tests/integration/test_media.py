@@ -91,3 +91,26 @@ def test_select_prefers_default_then_override():
     assert select_audio_stream(p, override=1).index == 1
     with pytest.raises(NoAudioStream):
         select_audio_stream(p, override=0)
+
+
+@pytest.mark.ffmpeg
+def test_audio_offset_from_delayed_audio(video_delayed_audio: Path):
+    from babelith.media.ffprobe import audio_timeline_offset_ms
+
+    p = probe(video_delayed_audio)
+    assert 950 <= audio_timeline_offset_ms(p, select_audio_stream(p).index) <= 1050
+
+
+@pytest.mark.ffmpeg
+def test_audio_offset_zero_for_aligned_media(video_with_audio: Path):
+    from babelith.media.ffprobe import audio_timeline_offset_ms
+
+    p = probe(video_with_audio)
+    assert audio_timeline_offset_ms(p, select_audio_stream(p).index) <= 30
+
+
+def test_audio_offset_missing_start_times_is_zero():
+    from babelith.media.ffprobe import audio_timeline_offset_ms
+
+    s = StreamInfo(1, "audio", "aac", None, True, 1, 48000, None)
+    assert audio_timeline_offset_ms(ProbeResult(1000, "x", [s], {}), 1) == 0
