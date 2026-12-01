@@ -84,11 +84,12 @@ def test_status_reports_chunks_and_open_issues(tmp_path: Path) -> None:
     assert st["outputs"] == {}
 
 
-def test_export_before_transcript_is_conflict(tmp_path: Path) -> None:
+def test_export_before_subtitles_conflict(tmp_path: Path) -> None:
     ws, job_id = _job_with_issue(tmp_path)
-    code, out = _run(ws, "export", job_id, "--format", "srt")
-    assert code == 5 and "transcrição ainda não concluída" in out
-    code, out = _run(ws, "export", job_id, "--format", "vtt")
+    for fmt in ("srt", "vtt", "all"):
+        code, out = _run(ws, "export", job_id, "--format", fmt)
+        assert code == 5 and "legendas ainda não concluídas" in out
+    code, out = _run(ws, "export", job_id, "--format", "ass")
     assert code == 2 and "não suportado" in out
 
 
