@@ -287,7 +287,8 @@ class Worker:
             self._load_payload(desc, job), repo_root=self.ctx.repo_root,
         )  # fmt: skip
         info = {"engine_id": desc.engine_id, "pid": rt.pid}
-        loaded = {**info, "model_id": rt.ready_payload.get("model_id"),
+        loaded = {**info, "worker_session_id": self.session_id,
+                  "model_id": rt.ready_payload.get("model_id"),
                   "load_s": rt.ready_payload.get("load_s")}  # fmt: skip
         with self.ctx.session() as s:
             emit_event(s, job.id, "engine_started", info)

@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from babelith.application.context import open_context
 from babelith.application.jobs import job_status, job_tasks
+from babelith.bench.m2_gate import collect_snapshot, evaluate_gate, gate_metrics
 from babelith.infrastructure.db.models import Chunk, TaskAttempt
 
 REPO = Path(__file__).resolve().parents[2]
@@ -151,3 +152,12 @@ def test_kill_worker_twice_mid_asr_no_chunk_repeated(tmp_path: Path, audio_9min:
     assert attempts["chunk:0002"] == ["interrupted", "succeeded"]
     assert all(v.count("succeeded") == 1 for v in attempts.values())
     assert len(sessions) == 2  # interrupted by two different worker sessions
+
+    ctx = open_context(ws)
+    with ctx.session() as s:
+        snap = collect_snapshot(s, ctx.ws, job_id)
+    ctx.db.dispose()
+    checks = evaluate_gate(snap)
+    assert all(checks.values()), checks
+    m = gate_metrics(snap)
+    assert m["asr_loads"] == 3 and m["worker_sessions"] == 3 and m["chunks"] == 3
