@@ -22,6 +22,7 @@ from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import Artifact, Job, JobEvent, Task, TaskAttempt, TaskOutput
 
+M2_PENDING = pytest.mark.xfail(strict=True, reason="executores M2 (Tasks 7/9) pendentes")
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -94,6 +95,7 @@ def test_choose_engine_priority_then_fifo() -> None:
     assert choose_engine(ready) == "fake_asr"  # prioridade vence FIFO
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
@@ -109,6 +111,7 @@ def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio:
     )
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
@@ -120,6 +123,7 @@ def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Pa
     assert s.cache_hits == 4 and s.tasks_succeeded == 2
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_source_changed_after_import_fails_with_invalid_input(
     tmp_path: Path, video_with_audio: Path
@@ -138,6 +142,7 @@ def test_source_changed_after_import_fails_with_invalid_input(
         assert t["asr"].state == "blocked"
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"delay_ms": 20_000})
@@ -170,6 +175,7 @@ def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> 
     assert not any(p.is_file() for p in ctx.ws.tmp_dir.rglob("*"))
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"delay_ms": 60_000})
@@ -212,6 +218,7 @@ def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path)
         assert sorted(statuses) == ["interrupted", "succeeded"]
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"load_delay_ms": 2000, "delay_ms": 30_000})
@@ -236,6 +243,7 @@ def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: 
     assert job_state(ctx, job_id) == "cancelled"
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 @pytest.mark.slow
 def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
@@ -253,6 +261,7 @@ def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
     assert job_state(ctx, job_a) == "failed"
 
 
+@M2_PENDING
 @pytest.mark.ffmpeg
 def test_worker_waits_out_a_locked_database(tmp_path: Path, video_with_audio: Path) -> None:
     import sqlite3

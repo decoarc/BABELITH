@@ -1,0 +1,110 @@
+"""Dynamic DAG expansion (ADR 0004 §1): a succeeded ``plan_chunks`` creates one ``asr`` task
+per chunk and wires them into ``merge_transcript``. Runs inside the commit (or cache-hit)
+transaction, so the merge can never become ready before its chunks exist."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from babelith.application.planning import SPECS, new_task
+from babelith.asr.chunking import ChunkPlan
+from babelith.domain.errors import BabelithError, ErrorCode
+from babelith.domain.ids import new_id, utcnow_iso
+from babelith.domain.states import TaskState
+from babelith.infrastructure.artifacts import artifact_path
+from babelith.infrastructure.db.models import (
+    Artifact,
+    Chunk,
+    Job,
+    Task,
+    TaskDependency,
+    TaskOutput,
+)
+from babelith.infrastructure.workspace import Workspace
+
+
+def chunk_unit_key(ordinal: int) -> str:
+    return f"chunk:{ordinal:04d}"
+
+
+def _job_tasks_by_stage(session: Session, job_id: str) -> dict[str, Task]:
+    tasks = session.scalars(select(Task).where(Task.job_id == job_id, Task.unit_key == "full"))
+    return {t.stage: t for t in tasks}
+
+
+def expand_chunks(session: Session, plan_task: Task, plan: ChunkPlan) -> int:
+    """Create the per-chunk ASR tasks of ``plan_task``'s job; returns how many were created.
+
+    Idempotent for the same plan; a different ``plan_hash`` means a corrupted or foreign plan
+    (planning is deterministic) and fails with INVALID_OUTPUT.
+    """
+    job = session.get(Job, plan_task.job_id)
+    assert job is not None
+    existing = session.scalars(select(Chunk).where(Chunk.job_id == job.id)).all()
+    if existing:
+        if any(c.plan_hash != plan.plan_hash for c in existing):
+            raise BabelithError(
+                ErrorCode.INVALID_OUTPUT,
+                "plano de chunks diferente do já expandido para este job (plan_hash diverge)",
+            )
+        return 0
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    asr_engine = str(snapshot["engines"]["asr"]["engine_id"])
+    fixed = _job_tasks_by_stage(session, job.id)
+    merge = fixed.get("merge_transcript")
+    deps = [fixed[d] for d in SPECS["asr"].depends_on if d in fixed]
+    now = utcnow_iso()
+    created: list[tuple[Task, int]] = []
+    for c in plan.chunks:
+        t = new_task(job, "asr", asr_engine, chunk_unit_key(c.ordinal), plan_task.max_attempts,
+                     TaskState.pending, plan_task.priority)  # fmt: skip
+        session.add(t)
+        created.append((t, c.ordinal))
+    session.flush()
+    for (t, ordinal), c in zip(created, plan.chunks, strict=True):
+        for d in deps:
+            session.add(TaskDependency(task_id=t.id, depends_on_task_id=d.id))
+        if merge is not None:
+            session.add(TaskDependency(task_id=merge.id, depends_on_task_id=t.id))
+        session.add(
+            Chunk(
+                id=new_id("chk"),
+                job_id=job.id,
+                ordinal=ordinal,
+                core_start_ms=c.core[0],
+                core_end_ms=c.core[1],
+                read_start_ms=c.read[0],
+                read_end_ms=c.read[1],
+                plan_hash=plan.plan_hash,
+                task_id=t.id,
+                created_at=now,
+            )  # fmt: skip
+        )
+    job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
+    session.flush()
+    return len(created)
+
+
+def load_plan(session: Session, ws: Workspace, plan_task: Task) -> ChunkPlan:
+    out = session.scalar(
+        select(TaskOutput).where(
+            TaskOutput.task_id == plan_task.id, TaskOutput.role == "chunk_plan"
+        )  # fmt: skip
+    )
+    art = session.get(Artifact, out.artifact_id) if out is not None else None
+    if art is None:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, "plano de chunks ausente")
+    try:
+        return ChunkPlan.from_json(artifact_path(ws, art).read_text("utf-8"))
+    except (OSError, ValueError, KeyError) as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"plano de chunks ilegível: {e}") from e
+
+
+def after_success(session: Session, ws: Workspace, task: Task) -> None:
+    """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
+    if task.stage == "plan_chunks":
+        expand_chunks(session, task, load_plan(session, ws, task))

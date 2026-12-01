@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from babelith.asr.chunking import plan_chunks
 from babelith.asr.schema import ASRResult
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.engines.contracts import ASRRequest
@@ -29,6 +30,7 @@ from babelith.infrastructure.db.models import (
 from babelith.infrastructure.workspace import Workspace
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError, audio_timeline_offset_ms, probe_from_raw
+from babelith.media.silence import detect_silences
 from babelith.util.hashing import sha256_file
 
 Output = tuple[str, Path, str, str]
@@ -65,16 +67,23 @@ StageExecutor = Callable[[StageContext], StageOutcome]
 
 
 def stage_inputs(session: Session, ws: Workspace, task: Task) -> dict[str, tuple[Path, str]]:
-    """Outputs of the task's dependencies, by role: (path, sha256)."""
+    """Outputs of the task's dependencies: (path, sha256) keyed by role, or by
+    ``role@unit_key`` for per-unit dependencies (e.g. ``asr_chunk@chunk:0003``)."""
     dep_ids = session.scalars(
         select(TaskDependency.depends_on_task_id).where(TaskDependency.task_id == task.id)
     ).all()
     out: dict[str, tuple[Path, str]] = {}
-    for o in session.scalars(select(TaskOutput).where(TaskOutput.task_id.in_(dep_ids))).all():
+    rows = session.execute(
+        select(TaskOutput, Task.unit_key)
+        .join(Task, Task.id == TaskOutput.task_id)
+        .where(TaskOutput.task_id.in_(dep_ids))
+    ).all()
+    for o, unit_key in rows:
         art = session.get(Artifact, o.artifact_id)
         if art is None:
             raise BabelithError(ErrorCode.INVALID_INPUT, f"artefato ausente: {o.artifact_id}")
-        out[o.role] = (artifact_path(ws, art), art.sha256)
+        key = o.role if unit_key == "full" else f"{o.role}@{unit_key}"
+        out[key] = (artifact_path(ws, art), art.sha256)
     return out
 
 
@@ -137,7 +146,34 @@ def run_asr(ctx: StageContext) -> StageOutcome:
     )
 
 
+def run_plan_chunks(ctx: StageContext) -> StageOutcome:
+    try:
+        meta = json.loads(ctx.inputs["audio_meta"].read_text("utf-8"))
+        silences = detect_silences(ctx.inputs["audio_16k"])
+    except (OSError, ValueError, KeyError) as e:
+        msg = f"áudio para planejamento ilegível: {e}"
+        raise BabelithError(ErrorCode.INVALID_INPUT, msg) from e
+    except FFmpegError as e:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"FFmpeg falhou: {e}") from e
+    allowed = ("target_ms", "search_ms", "overlap_ms")
+    plan = plan_chunks(int(meta["duration_ms"]), silences,
+                       **{k: int(v) for k, v in ctx.params.items() if k in allowed})  # fmt: skip
+    out = ctx.work_dir / "chunk_plan.json"
+    out.write_text(plan.to_json(), encoding="utf-8")
+    forced = sum(1 for c in plan.chunks if c.boundary == "forced")
+    return StageOutcome(
+        [("chunk_plan", out, "chunk_plan", "json")],
+        {
+            "chunks": len(plan.chunks),
+            "forced_boundaries": forced,
+            "silences": len(silences),
+            "language_samples": len(plan.samples),
+        },  # fmt: skip
+    )
+
+
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "extract_audio": run_extract_audio,
+    "plan_chunks": run_plan_chunks,
     "asr": run_asr,
 }

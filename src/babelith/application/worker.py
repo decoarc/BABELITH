@@ -23,6 +23,7 @@ from sqlalchemy.exc import OperationalError
 from babelith.application.context import AppContext
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
+from babelith.application.planning import stage_params
 from babelith.application.stages import STAGE_EXECUTORS, StageContext, stage_inputs
 from babelith.application.tasks import (
     Claim,
@@ -271,7 +272,7 @@ class Worker:
             media = s.get(MediaAsset, job.media_id)
             assert media is not None
             snap: dict[str, Any] = json.loads(job.profile_snapshot_json)
-            params: dict[str, Any] = snap.get("profile", {}).get("params", {}).get(task.stage, {})
+            params = stage_params(snap, task.stage)
             ins = stage_inputs(s, ws, task)
             hashes = {k: sha for k, (_, sha) in ins.items()} or {"source": media.sha256}
             if task.stage == "asr":
@@ -292,7 +293,12 @@ class Worker:
             ctx = StageContext(ws, media, job, task, claim.work_dir,
                                {k: p for k, (p, _) in ins.items()}, params, holder[0])  # fmt: skip
             t0 = time.perf_counter()
-            outcome = STAGE_EXECUTORS[task.stage](ctx)
+            executor = STAGE_EXECUTORS.get(task.stage)
+            if executor is None:
+                raise BabelithError(
+                    ErrorCode.ENGINE_INCOMPATIBLE, f"estágio sem executor: {task.stage}"
+                )
+            outcome = executor(ctx)
             metrics = {**outcome.metrics, "wall_s": round(time.perf_counter() - t0, 3)}
             if self._db(lambda: self._commit(claim, outcome.outputs, fp, metrics)):
                 self._succeeded += 1

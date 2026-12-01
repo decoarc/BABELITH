@@ -19,6 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
+from babelith.application.expansion import after_success
 from babelith.application.issues import has_open_blockers, has_open_warnings
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode, is_retryable
@@ -257,6 +258,7 @@ def commit_task(
     _end_attempt(att, "succeeded", metrics=metrics)
     emit_event(session, job.id, "task_succeeded",
                {"stage": task.stage, "outputs": [a.sha256 for _, a in arts]}, task.id)  # fmt: skip
+    after_success(session, ws, task)
     update_job_completion(session, job.id)
     _rm(claim.work_dir)
     session.flush()
@@ -370,6 +372,7 @@ def try_cache_hit(session: Session, ws: Workspace, claim: Claim, fingerprint: st
         _set_task(task, TaskState.succeeded)
         _end_attempt(att, "succeeded", metrics={"cache_hit": True, "donor_task": donor.id})
         emit_event(session, job.id, "cache_hit", {"stage": task.stage, "donor": donor.id}, task.id)
+        after_success(session, ws, task)
         update_job_completion(session, job.id)
         _rm(claim.work_dir)
         session.flush()

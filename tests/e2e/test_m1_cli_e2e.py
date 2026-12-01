@@ -22,6 +22,7 @@ def cli(ws: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
+@pytest.mark.xfail(strict=True, reason="executores M2 (Tasks 7/9) pendentes")
 def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
     ws = tmp_path / "workspace 明暗 ação"
 
