@@ -1,4 +1,4 @@
-"""Stage executors for the M1 pipeline. They run OUTSIDE any DB transaction."""
+"""Stage executors (M2 pipeline, ADR 0004). They run OUTSIDE any DB transaction."""
 
 from __future__ import annotations
 
@@ -13,12 +13,16 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from babelith.application.context import REPO_ROOT
 from babelith.asr.chunking import ChunkPlan, plan_chunks
+from babelith.asr.hallucination import load_phantom_phrases
 from babelith.asr.language import aggregate_language
 from babelith.asr.schema import (
+    ASRResult,
     LanguageDetectResult,
     parse_sanitized,
 )
+from babelith.asr.transcript import build_transcript, issues_from_transcript, srt_from_transcript
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.engines.contracts import ASRChunkRequest, LanguageDetectRequest
 from babelith.engines.supervisor import EngineRuntime
@@ -252,9 +256,62 @@ def run_plan_chunks(ctx: StageContext) -> StageOutcome:
     )
 
 
+PHANTOMS_PATH = REPO_ROOT / "config" / "asr" / "phantom_phrases.yaml"
+
+
+def transcript_locale(job: Job, inputs: dict[str, Path]) -> str:
+    """BCP-47 tag of the transcript: the job's source, else the detected language, else und."""
+    if job.source_locale != "auto":
+        return job.source_locale
+    return asr_language(job, inputs) or "und"
+
+
+def run_merge_transcript(ctx: StageContext) -> StageOutcome:
+    try:
+        plan = ChunkPlan.from_json(ctx.inputs["chunk_plan"].read_text("utf-8"))
+        meta = json.loads(ctx.inputs["audio_meta"].read_text("utf-8"))
+    except (OSError, ValueError, KeyError) as e:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"entradas do merge ilegíveis: {e}") from e
+    results: list[ASRResult] = []
+    for c in plan.chunks:
+        path = ctx.inputs.get(f"asr_chunk@chunk:{c.ordinal:04d}")
+        if path is None:
+            raise BabelithError(ErrorCode.INVALID_INPUT, f"resultado do chunk {c.ordinal} ausente")
+        results.append(_read_model(ASRResult, path, f"resultado do chunk {c.ordinal}"))
+    language = None
+    det_path = ctx.inputs.get("language_detection")
+    if det_path is not None:
+        language = aggregate_language(
+            _read_model(LanguageDetectResult, det_path, "detecção de idioma")
+        )
+    doc = build_transcript(
+        plan, results, media_id=ctx.media.id, job_id=ctx.job.id,
+        locale=transcript_locale(ctx.job, ctx.inputs),
+        timeline_offset_ms=int(meta.get("timeline_offset_ms", 0)),
+        phantoms=load_phantom_phrases(PHANTOMS_PATH), language=language,
+    )  # fmt: skip
+    out = ctx.work_dir / "transcript.json"
+    out.write_text(doc.model_dump_json(), encoding="utf-8")
+    srt = ctx.work_dir / "source.srt"
+    with srt.open("w", encoding="utf-8", newline="\n") as f:
+        f.write(srt_from_transcript(doc))
+    flags: dict[str, int] = {}
+    for seg in doc.segments:
+        for fl in seg.flags:
+            flags[fl] = flags.get(fl, 0) + 1
+    return StageOutcome(
+        [("transcript", out, "transcript", "json"), ("srt_source", srt, "subtitle_srt", "srt")],
+        {"segments": len(doc.segments), "excluded": sum(s.excluded for s in doc.segments),
+         "flags_by_type": flags, "issues": len(issues_from_transcript(doc)),
+         "conflicts": len(doc.conflicts),
+         "speech_ms_total": sum(b - a for r in results for a, b in r.speech_ms or [])},
+    )  # fmt: skip
+
+
 STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "extract_audio": run_extract_audio,
     "plan_chunks": run_plan_chunks,
     "detect_language": run_detect_language,
     "asr": run_asr_chunk,
+    "merge_transcript": run_merge_transcript,
 }

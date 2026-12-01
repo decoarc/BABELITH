@@ -24,7 +24,13 @@ from babelith.application.context import AppContext
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
 from babelith.application.planning import stage_params
-from babelith.application.stages import STAGE_EXECUTORS, StageContext, chunk_of, stage_inputs
+from babelith.application.stages import (
+    PHANTOMS_PATH,
+    STAGE_EXECUTORS,
+    StageContext,
+    chunk_of,
+    stage_inputs,
+)
 from babelith.application.tasks import (
     Claim,
     RecoveryReport,
@@ -36,6 +42,7 @@ from babelith.application.tasks import (
     try_cache_hit,
     update_job_completion,
 )
+from babelith.asr.transcript import MERGE_ALGO_VERSION
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, to_iso, utcnow
 from babelith.domain.states import DesiredState, JobState, TaskState
@@ -45,7 +52,7 @@ from babelith.engines.supervisor import EngineError, EngineRuntime
 from babelith.infrastructure.db.models import Job, MediaAsset, Task
 from babelith.infrastructure.lock import WorkerLock
 from babelith.util.canonical import canonical_json
-from babelith.util.hashing import sha256_hex
+from babelith.util.hashing import sha256_file, sha256_hex
 
 log = logging.getLogger("babelith.worker")
 T = TypeVar("T")
@@ -337,6 +344,10 @@ class Worker:
                 hashes["locale"] = job.source_locale
                 hashes["chunk"] = (f"{chunk.core_start_ms}-{chunk.core_end_ms}/"
                                    f"{chunk.read_start_ms}-{chunk.read_end_ms}")  # fmt: skip
+            if task.stage == "merge_transcript":
+                hashes["locale"] = job.source_locale
+                hashes["phantoms"] = sha256_file(PHANTOMS_PATH)
+                hashes["merge_algo"] = str(MERGE_ALGO_VERSION)
             model = snap.get("models", {}).get(desc.stage)
             fp = task_fingerprint(
                 task.stage, desc, hashes, params,

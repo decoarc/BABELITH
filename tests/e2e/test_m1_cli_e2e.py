@@ -22,7 +22,6 @@ def cli(ws: Path, *args: str) -> subprocess.CompletedProcess[str]:
     )  # fmt: skip
 
 
-@pytest.mark.xfail(strict=True, reason="executores M2 (Tasks 7/9) pendentes")
 def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
     ws = tmp_path / "workspace 明暗 ação"
 
@@ -31,7 +30,7 @@ def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
     media_id = json.loads(r.stdout)["items"][0]["media_id"]
 
     create = [
-        "jobs", "create", "--media", media_id, "--source", "auto", "--target", "pt-BR",
+        "jobs", "create", "--media", media_id, "--source", "en", "--target", "pt-BR",
         "--mode", "subtitles", "--profile", "fake", "--idempotency-key", "k1", "--json",
     ]  # fmt: skip
     r = cli(ws, *create)
@@ -44,12 +43,12 @@ def test_m1_cli_flow(tmp_path: Path, video_with_audio: Path) -> None:
 
     r = cli(ws, "worker", "run", "--until-idle", "--json")
     assert r.returncode == 0, r.stderr
-    assert json.loads(r.stdout)["tasks_succeeded"] == 2
+    assert json.loads(r.stdout)["tasks_succeeded"] == 4  # extract, plan_chunks, asr chunk, merge
 
     r = cli(ws, "jobs", "status", job_id, "--json")
     st = json.loads(r.stdout)
     assert st["state"] == "completed"
-    assert [t["state"] for t in st["tasks"]] == ["succeeded", "succeeded"]
+    assert [t["state"] for t in st["tasks"]] == ["succeeded"] * 4
 
     holder = subprocess.Popen(
         [sys.executable, str(HOLD_LOCK), str(ws / "worker.lock")], stdout=subprocess.PIPE

@@ -22,7 +22,6 @@ from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import Artifact, Job, JobEvent, TaskAttempt, TaskOutput
 
-M2_PENDING = pytest.mark.xfail(strict=True, reason="executores M2 (Tasks 7/9) pendentes")
 REPO = Path(__file__).resolve().parents[2]
 
 
@@ -51,7 +50,7 @@ def import_and_create(ctx: AppContext, media_file: Path, n_jobs: int = 1) -> lis
         media_id = import_media(s, media_file, recursive=False).items[0].media_id
         assert media_id is not None
         for i in range(n_jobs):
-            req = JobRequest(media_id, "auto", ["pt-BR", "en", "es"][i], JobMode.subtitles,
+            req = JobRequest(media_id, "en", ["pt-BR", "en", "es"][i], JobMode.subtitles,
                              "fake", None)  # fmt: skip
             ids.append(create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id)
     return ids
@@ -82,23 +81,23 @@ def events(ctx: AppContext, event_type: str) -> list[JobEvent]:
         return list(s.scalars(select(JobEvent).where(JobEvent.event_type == event_type)))
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_worker_runs_unicode_job_to_completion(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
     (job_id,) = import_and_create(ctx, video_with_audio)
     s = Worker(ctx).run(until_idle=True)
-    assert s.tasks_succeeded == 2 and s.tasks_failed == 0
+    # extract_audio, plan_chunks, asr chunk:0000, merge_transcript
+    assert s.tasks_succeeded == 4 and s.tasks_failed == 0
     assert job_state(ctx, job_id) == "completed"
-    asr = ASRResult.model_validate_json(output_path(ctx, job_id, "asr").read_text("utf-8"))
+    asr = ASRResult.model_validate_json(output_path(ctx, job_id, "asr_chunk").read_text("utf-8"))
     assert asr.audio_duration_ms == pytest.approx(3000, abs=100)
+    assert output_path(ctx, job_id, "srt_source").read_text("utf-8").startswith("1\n")
     assert output_path(ctx, job_id, "audio_16k").suffix == ".wav"
     assert list(ctx.ws.tmp_dir.rglob("*")) == [] or all(
         p.is_dir() for p in ctx.ws.tmp_dir.rglob("*")
     )
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path)
@@ -106,11 +105,10 @@ def test_runtime_loaded_once_for_many_tasks(tmp_path: Path, video_with_audio: Pa
     s = Worker(ctx).run(until_idle=True)
     assert all(job_state(ctx, j) == "completed" for j in ids)
     assert len(events(ctx, "engine_started")) == 1
-    # 3 extrações idênticas: a 1ª roda, as outras 2 são cache hit; idem para o ASR
-    assert s.cache_hits == 4 and s.tasks_succeeded == 2
+    # 3 jobs idênticos até a transcrição: o 1º roda as 4 tasks, os outros 2 são cache hit
+    assert s.cache_hits == 8 and s.tasks_succeeded == 4
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_source_changed_after_import_fails_with_invalid_input(
     tmp_path: Path, video_with_audio: Path
@@ -126,7 +124,7 @@ def test_source_changed_after_import_fails_with_invalid_input(
         t = {x.stage: x for x in job_tasks(s, job_id)}
         assert t["extract_audio"].last_error_code == "INVALID_INPUT"
         assert "reimporte" in (t["extract_audio"].last_error or "")
-        assert t["asr"].state == "blocked"
+        assert t["plan_chunks"].state == "blocked" and "asr" not in t
 
 
 @pytest.mark.ffmpeg
@@ -161,7 +159,6 @@ def test_cancel_while_engine_running(tmp_path: Path, video_with_audio: Path) -> 
     assert not any(p.is_file() for p in ctx.ws.tmp_dir.rglob("*"))
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"delay_ms": 60_000})
@@ -204,7 +201,6 @@ def test_kill_worker_mid_asr_then_resume(tmp_path: Path, video_with_audio: Path)
         assert sorted(statuses) == ["interrupted", "succeeded"]
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: Path) -> None:
     ctx = make_ctx(tmp_path, {"load_delay_ms": 2000, "delay_ms": 30_000})
@@ -214,8 +210,8 @@ def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: 
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline:
             with ctx.session() as s:
-                asr = next(t for t in job_tasks(s, job_id) if t.stage == "asr")
-                if asr.state == "running":
+                asr = next((t for t in job_tasks(s, job_id) if t.stage == "asr"), None)
+                if asr is not None and asr.state == "running":
                     cancel_job(s, job_id)  # engine ainda carregando
                     return
             time.sleep(0.05)
@@ -229,7 +225,6 @@ def test_cancel_during_model_load_is_honoured(tmp_path: Path, video_with_audio: 
     assert job_state(ctx, job_id) == "cancelled"
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 @pytest.mark.slow
 def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
@@ -247,7 +242,6 @@ def test_oom_discards_runtime(tmp_path: Path, video_with_audio: Path) -> None:
     assert job_state(ctx, job_a) == "failed"
 
 
-@M2_PENDING
 @pytest.mark.ffmpeg
 def test_worker_waits_out_a_locked_database(tmp_path: Path, video_with_audio: Path) -> None:
     import sqlite3

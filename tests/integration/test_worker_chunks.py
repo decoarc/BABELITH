@@ -10,14 +10,25 @@ import yaml
 from sqlalchemy import select
 
 from babelith.application.context import AppContext, open_context
+from babelith.application.expansion import sync_transcript_issues
 from babelith.application.importing import import_media
+from babelith.application.issues import list_issues
 from babelith.application.jobs import JobRequest, create_job, job_tasks
 from babelith.application.worker import Worker
 from babelith.asr.schema import ASRResult
+from babelith.asr.transcript import TranscriptDoc
 from babelith.domain.states import JobMode
 from babelith.engines.registry import load_registry
 from babelith.infrastructure.artifacts import artifact_path
-from babelith.infrastructure.db.models import Artifact, JobEvent, Task, TaskAttempt, TaskOutput
+from babelith.infrastructure.db.models import (
+    Artifact,
+    Job,
+    JobEvent,
+    ReviewIssue,
+    Task,
+    TaskAttempt,
+    TaskOutput,
+)
 
 REPO = Path(__file__).resolve().parents[2]
 pytestmark = pytest.mark.ffmpeg
@@ -146,3 +157,114 @@ def test_different_models_load_separately(tmp_path: Path, audio_9min: Path) -> N
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     assert all(t.state == "succeeded" for j in (a, b) for t in asr_tasks(ctx, j))
     assert len(started(ctx)) == 2
+
+
+# ---------------------------------------------------------------- merge_transcript (Task 9)
+def job_output(ctx: AppContext, job_id: str, role: str) -> Path:
+    with ctx.session() as s:
+        ids = [t.id for t in job_tasks(s, job_id)]
+        out = s.scalars(
+            select(TaskOutput).where(TaskOutput.task_id.in_(ids), TaskOutput.role == role)
+        ).one()
+        art = s.get(Artifact, out.artifact_id)
+        assert art is not None
+        return artifact_path(ctx.ws, art)
+
+
+def job_state(ctx: AppContext, job_id: str) -> str:
+    with ctx.session() as s:
+        job = s.get(Job, job_id)
+        assert job is not None
+        return job.state
+
+
+def issues(ctx: AppContext, job_id: str) -> list[ReviewIssue]:
+    with ctx.session() as s:
+        return list_issues(s, job_id)
+
+
+def test_job_completes_with_transcript_and_srt(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, job_id) == "completed" and issues(ctx, job_id) == []
+    doc = TranscriptDoc.model_validate_json(
+        job_output(ctx, job_id, "transcript").read_text("utf-8")
+    )
+    assert doc.locale == "en" and len(doc.segments) == 270  # 540 s / 2 s, overlaps deduplicated
+    assert [s.start_ms for s in doc.segments] == sorted(s.start_ms for s in doc.segments)
+    srt = job_output(ctx, job_id, "srt_source").read_text("utf-8")
+    assert srt.startswith("1\n00:00:00,000 --> 00:00:02,000\nfake 0\n")
+
+
+def test_text_in_silence_excluded_from_srt_with_issue(tmp_path: Path, audio_9min: Path) -> None:
+    beh = {"silent_ms": [[60_000, 90_000]], "inject": [{"at_ms": 70_000, "kind": "in_silence"}]}
+    ctx = make_ctx(tmp_path, beh)
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, job_id) == "completed_with_warnings"
+    (iss,) = issues(ctx, job_id)
+    assert iss.code == "ASR_SUSPECT_HALLUCINATION" and iss.start_ms == 70_000
+    assert iss.excerpt == "texto inventado no silêncio"
+    srt = job_output(ctx, job_id, "srt_source").read_text("utf-8")
+    assert "inventado" not in srt
+    doc = TranscriptDoc.model_validate_json(
+        job_output(ctx, job_id, "transcript").read_text("utf-8")
+    )
+    (seg,) = [s for s in doc.segments if s.start_ms == 70_000]
+    assert seg.excluded and seg.text_raw == "texto inventado no silêncio"
+
+
+def test_repeat_loop_flagged_with_issue_kept_in_text(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 10_000, "kind": "repeat"}]})
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    (iss,) = issues(ctx, job_id)
+    assert iss.code == "ASR_SUSPECT_HALLUCINATION" and "REPEAT" in iss.message
+    assert "isto é isto é" in job_output(ctx, job_id, "srt_source").read_text("utf-8")
+    assert job_state(ctx, job_id) == "completed_with_warnings"
+
+
+def test_srt_shifted_by_timeline_offset(tmp_path: Path, video_delayed_audio: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, video_delayed_audio)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    srt = job_output(ctx, job_id, "srt_source").read_text("utf-8")
+    first = srt.splitlines()[1]
+    assert first.startswith("00:00:01,0") or first.startswith("00:00:00,9"), first
+
+
+def test_merge_rerun_does_not_duplicate_issues(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 10_000, "kind": "repeat"}]})
+    job_id = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        merge = next(t for t in job_tasks(s, job_id) if t.stage == "merge_transcript")
+        sync_transcript_issues(s, ctx.ws, merge)
+        sync_transcript_issues(s, ctx.ws, merge)
+    assert len(issues(ctx, job_id)) == 1
+
+
+def test_auto_locale_mixed_detection_opens_language_issue(tmp_path: Path, audio_9min: Path) -> None:
+    det = [{"language": lang, "probability": 0.8} for lang in ("zh", "en", "zh", "en", "ja")]
+    ctx = make_ctx(tmp_path, {"detect": det})
+    job_id = create(ctx, audio_9min, source="auto")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert [i.code for i in issues(ctx, job_id)] == ["LANGUAGE_UNCERTAIN"]
+    assert job_state(ctx, job_id) == "completed_with_warnings"
+
+
+def test_second_job_cache_hit_still_gets_issues(tmp_path: Path, audio_9min: Path) -> None:
+    ctx = make_ctx(tmp_path, {"inject": [{"at_ms": 10_000, "kind": "repeat"}]})
+    a = create(ctx, audio_9min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    reg = load_registry(ctx.engines_path)
+    with ctx.session() as s:
+        job = s.get(Job, a)
+        assert job is not None
+        req = JobRequest(job.media_id, "en", "es", JobMode.subtitles, "fake", None)
+        b = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
+    summary = Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert summary.tasks_succeeded == 0 and summary.cache_hits > 0
+    assert [i.code for i in issues(ctx, b)] == ["ASR_SUSPECT_HALLUCINATION"]
+    assert job_state(ctx, b) == "completed_with_warnings"

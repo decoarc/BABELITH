@@ -5,13 +5,16 @@ transaction, so the merge can never become ready before its chunks exist."""
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from babelith.application.issues import clear_issues, open_issue
 from babelith.application.planning import SPECS, new_task
 from babelith.asr.chunking import ChunkPlan
+from babelith.asr.transcript import TranscriptDoc, issues_from_transcript
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.states import TaskState
@@ -25,6 +28,8 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 from babelith.infrastructure.workspace import Workspace
+
+TRANSCRIPT_UNIT = "transcript"
 
 
 def chunk_unit_key(ordinal: int) -> str:
@@ -104,7 +109,36 @@ def load_plan(session: Session, ws: Workspace, plan_task: Task) -> ChunkPlan:
         raise BabelithError(ErrorCode.INVALID_OUTPUT, f"plano de chunks ilegível: {e}") from e
 
 
+def _output_path(session: Session, ws: Workspace, task: Task, role: str) -> Path:
+    out = session.scalar(
+        select(TaskOutput).where(TaskOutput.task_id == task.id, TaskOutput.role == role)
+    )
+    art = session.get(Artifact, out.artifact_id) if out is not None else None
+    if art is None:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"saída {role} ausente")
+    return artifact_path(ws, art)
+
+
+def sync_transcript_issues(session: Session, ws: Workspace, merge_task: Task) -> int:
+    """Replace the job's transcript issues with those implied by its transcript artifact."""
+    try:
+        doc = TranscriptDoc.model_validate_json(
+            _output_path(session, ws, merge_task, "transcript").read_text("utf-8")
+        )
+    except (OSError, ValueError) as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"transcrição ilegível: {e}") from e
+    clear_issues(session, merge_task.job_id, TRANSCRIPT_UNIT)
+    specs = issues_from_transcript(doc)
+    for spec in specs:
+        open_issue(session, merge_task.job_id, unit_key=TRANSCRIPT_UNIT, code=spec.code,
+                   severity=spec.severity, message=spec.message, excerpt=spec.excerpt,
+                   start_ms=spec.start_ms, end_ms=spec.end_ms)  # fmt: skip
+    return len(specs)
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":
         expand_chunks(session, task, load_plan(session, ws, task))
+    elif task.stage == "merge_transcript":
+        sync_transcript_issues(session, ws, task)
