@@ -1,0 +1,62 @@
+"""Global settings (spec §9) and processing profiles (spec §6.2)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, Literal
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+from babelith.domain.errors import BabelithError, ErrorCode
+from babelith.infrastructure.workspace import Workspace
+
+
+class ExecutionSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    offline: bool = True
+    gpu_concurrency: Literal[1] = 1
+    allow_cpu_fallback: bool = False
+    allow_remote_providers: Literal[False] = False
+    max_attempts: int = Field(default=3, ge=1, le=10)
+    engine_heartbeat_seconds: float = Field(default=10, gt=0)
+    engine_stall_timeout_seconds: float = Field(default=300, gt=0)
+    stage_max_occupancy_minutes: float = Field(default=30, gt=0)
+    cpu_task_concurrency: int = Field(default=2, ge=1)
+    min_free_disk_mb: int = Field(default=2048, ge=0)
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1] = 1
+    execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+
+
+def load_settings(ws: Workspace) -> Settings:
+    path = ws.root / "config.yaml"
+    if not path.exists():
+        return Settings()
+    data: Any = yaml.safe_load(path.read_text("utf-8")) or {}
+    return Settings.model_validate(data)
+
+
+class Profile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    schema_version: Literal[1]
+    name: str
+    stages: dict[str, str]
+    params: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+def load_profile(name: str, profiles_dir: Path) -> Profile:
+    path = profiles_dir / f"{name}.yaml"
+    if not name.replace("-", "").replace("_", "").isalnum() or not path.is_file():
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"perfil desconhecido: {name!r}")
+    data: Any = yaml.safe_load(path.read_text("utf-8"))
+    profile = Profile.model_validate(data)
+    if profile.name != name:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"perfil {path} declara name={profile.name!r}")
+    return profile

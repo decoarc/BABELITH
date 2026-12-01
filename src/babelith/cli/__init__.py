@@ -5,19 +5,24 @@ from pathlib import Path
 import typer
 
 from babelith import __version__
+from babelith.cli.common import EXIT_DEPENDENCY, REPO_ROOT, workspace_option
+from babelith.cli.import_cmd import import_command
 from babelith.doctor.models import CheckStatus
 from babelith.doctor.run import render_text, run_doctor
 from babelith.util.paths import default_workspace
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
-EXIT_DEPENDENCY = 3
-REPO_ROOT = Path(__file__).resolve().parents[2]
-
 
 @app.callback()
-def main() -> None:
+def main(
+    ctx: typer.Context,
+    workspace: Path | None = typer.Option(
+        None, "--workspace", help="Workspace (padrão: BABELITH_WORKSPACE ou %LOCALAPPDATA%)."
+    ),
+) -> None:
     """BABELITH: dublagem e legendagem local de aulas."""
+    ctx.obj = {"workspace": workspace}
 
 
 @app.command()
@@ -28,11 +33,23 @@ def version() -> None:
 
 @app.command()
 def doctor(
+    ctx: typer.Context,
     json_output: bool = typer.Option(False, "--json", help="Emite o relatório em JSON."),
     runtimes: bool = typer.Option(False, "--runtimes", help="Executa o probe de cada runtime."),
 ) -> None:
     """Verifica o ambiente (Python, FFmpeg, GPU, disco, pastas sincronizadas)."""
-    report = run_doctor(default_workspace(), REPO_ROOT, include_runtimes=runtimes)
+    ws = workspace_option(ctx) or default_workspace()
+    report = run_doctor(ws, REPO_ROOT, include_runtimes=runtimes)
     typer.echo(report.model_dump_json(indent=2) if json_output else render_text(report))
     if any(c.status is CheckStatus.FAIL for c in report.checks):
         raise typer.Exit(EXIT_DEPENDENCY)
+
+
+app.command("import")(import_command)
+
+from babelith.cli.jobs_cmd import jobs_app  # noqa: E402
+
+app.add_typer(jobs_app, name="jobs")
+from babelith.cli.worker_cmd import worker_app  # noqa: E402
+
+app.add_typer(worker_app, name="worker")

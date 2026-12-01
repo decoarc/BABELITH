@@ -1,0 +1,27 @@
+# Registro de engines (spec §6.1/§6.4). Só metadados; pesos ficam no workspace.
+# M1: apenas FFmpeg (builtin) e o ASR fake. Engines reais entram a partir do M2.
+schema_version: 1
+engines:
+  ffmpeg:
+    engine_id: ffmpeg
+    engine_version: "9"
+    kind: builtin
+    stage: extract_audio
+    gpu: false
+    license_status: ok
+    status: validated
+  fake_asr:
+    engine_id: fake_asr
+    engine_version: "1"
+    model_id: fake
+    model_revision: "0"
+    kind: runtime
+    stage: asr
+    gpu: false
+    runtime: fake
+    entry: fake_engine.py
+    launcher: core
+    languages: [en, zh, pt]
+    capabilities: [segments]
+    license_status: ok
+    status: validated

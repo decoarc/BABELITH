@@ -1,0 +1,237 @@
+"""Job creation (idempotent), queue actions and status (spec §8.1, §10.1)."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from babelith.application.events import emit_event
+from babelith.application.planning import STAGE_ORDER, plan_tasks, resolve_engines
+from babelith.application.tasks import update_job_completion
+from babelith.config.settings import Settings, load_profile
+from babelith.domain.errors import BabelithError, ErrorCode
+from babelith.domain.ids import new_id, utcnow_iso
+from babelith.domain.locale import normalize_locale
+from babelith.domain.states import DesiredState, JobMode, JobState, TaskState
+from babelith.engines.contracts import EngineDescriptor
+from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.util.canonical import canonical_json
+from babelith.util.hashing import config_hash, sha256_hex
+
+EXIT_CONFLICT = 5
+_TERMINAL_TASK = {TaskState.succeeded, TaskState.failed, TaskState.cancelled}
+
+
+class JobConflict(BabelithError):
+    def __init__(self, message: str) -> None:
+        super().__init__(ErrorCode.INVALID_INPUT, message, {"exit": EXIT_CONFLICT})
+
+
+@dataclass(frozen=True)
+class JobRequest:
+    media_id: str
+    source_locale: str
+    target_locale: str
+    mode: JobMode
+    profile_name: str
+    idempotency_key: str | None
+
+
+def _normalized(req: JobRequest) -> JobRequest:
+    return JobRequest(
+        media_id=req.media_id,
+        source_locale=normalize_locale(req.source_locale, allow_auto=True),
+        target_locale=normalize_locale(req.target_locale),
+        mode=JobMode(req.mode),
+        profile_name=req.profile_name,
+        idempotency_key=req.idempotency_key,
+    )
+
+
+def _request_hash(req: JobRequest) -> str:
+    data = asdict(req)
+    data.pop("idempotency_key")
+    data["mode"] = str(req.mode)
+    return sha256_hex(canonical_json(data))
+
+
+def get_job(session: Session, job_id: str) -> Job:
+    job = session.get(Job, job_id)
+    if job is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"job não encontrado: {job_id}")
+    return job
+
+
+def create_job(
+    session: Session,
+    req: JobRequest,
+    profiles_dir: Path,
+    registry: dict[str, EngineDescriptor],
+    settings: Settings,
+) -> tuple[Job, bool]:
+    req = _normalized(req)
+    rhash = _request_hash(req)
+    if req.idempotency_key is not None:
+        existing = session.scalar(select(Job).where(Job.idempotency_key == req.idempotency_key))
+        if existing is not None:
+            if existing.request_hash != rhash:
+                raise JobConflict(
+                    f"chave de idempotência {req.idempotency_key!r} já usada com outro pedido"
+                )
+            return existing, False
+    if session.get(MediaAsset, req.media_id) is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"mídia não encontrada: {req.media_id}")
+    profile = load_profile(req.profile_name, profiles_dir)
+    engines = resolve_engines(profile, registry)
+    snapshot: dict[str, Any] = {
+        "profile": profile.model_dump(),
+        "settings": settings.model_dump(),
+        "engines": {k: v.model_dump() for k, v in engines.items()},
+    }
+    now = utcnow_iso()
+    job = Job(
+        id=new_id("job"), media_id=req.media_id, mode=str(req.mode),
+        source_locale=req.source_locale, target_locale=req.target_locale,
+        profile_name=profile.name, profile_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
+        config_hash=config_hash(snapshot), revision=1, parent_job_id=None,
+        state=JobState.queued, desired_state=DesiredState.active,
+        idempotency_key=req.idempotency_key, request_hash=rhash, progress_done=0,
+        progress_total=0, last_error_code=None, last_error=None, created_at=now, updated_at=now,
+    )  # fmt: skip
+    session.add(job)
+    session.flush()
+    tasks = plan_tasks(session, job, engines, settings)
+    job.progress_total = len(tasks)
+    emit_event(session, job.id, "job_created", {"profile": profile.name, "tasks": len(tasks)})
+    session.flush()
+    return job, True
+
+
+def job_tasks(session: Session, job_id: str) -> list[Task]:
+    tasks = list(session.scalars(select(Task).where(Task.job_id == job_id)))
+    return sorted(tasks, key=lambda t: (STAGE_ORDER.get(t.stage, 99), t.unit_key))
+
+
+def _touch(job: Job) -> None:
+    job.updated_at = utcnow_iso()
+
+
+def pause_job(session: Session, job_id: str) -> Job:
+    job = get_job(session, job_id)
+    if job.state == JobState.queued:
+        job.state = JobState.paused
+    elif job.state == JobState.running:
+        job.state = JobState.pausing
+    elif job.state not in (JobState.paused, JobState.pausing):
+        raise JobConflict(f"não é possível pausar um job em {job.state}")
+    job.desired_state = DesiredState.paused
+    _touch(job)
+    emit_event(session, job.id, "job_pause_requested", {"state": job.state})
+    session.flush()
+    return job
+
+
+def resume_job(session: Session, job_id: str) -> Job:
+    job = get_job(session, job_id)
+    if job.state not in (JobState.paused, JobState.cancelled):
+        raise JobConflict(f"não é possível retomar um job em {job.state}")
+    if job.state == JobState.cancelled:
+        for t in job_tasks(session, job.id):
+            if t.state == TaskState.cancelled:
+                t.state = TaskState.pending
+                t.updated_at = utcnow_iso()
+    job.state = JobState.queued
+    job.desired_state = DesiredState.active
+    _touch(job)
+    emit_event(session, job.id, "job_resumed", {})
+    session.flush()
+    update_job_completion(session, job.id)  # e.g. everything already succeeded
+    return job
+
+
+def cancel_job(session: Session, job_id: str) -> Job:
+    job = get_job(session, job_id)
+    cancellable = (JobState.queued, JobState.running, JobState.paused, JobState.pausing)
+    if job.state not in cancellable:
+        raise JobConflict(f"não é possível cancelar um job em {job.state}")
+    job.desired_state = DesiredState.cancelled
+    tasks = job_tasks(session, job.id)
+    if any(t.state == TaskState.running for t in tasks):
+        job.state = JobState.cancelling
+    else:
+        for t in tasks:
+            if t.state not in _TERMINAL_TASK:
+                t.state = TaskState.cancelled
+                t.updated_at = utcnow_iso()
+        job.state = JobState.cancelled
+    _touch(job)
+    emit_event(session, job.id, "job_cancel_requested", {"state": job.state})
+    session.flush()
+    return job
+
+
+def retry_job(session: Session, job_id: str) -> Job:
+    job = get_job(session, job_id)
+    if job.state != JobState.failed:
+        raise JobConflict(f"retry só vale para job failed (atual: {job.state})")
+    now = utcnow_iso()
+    for t in job_tasks(session, job.id):
+        if t.state == TaskState.failed:
+            t.state, t.attempt_count, t.interrupted_count = TaskState.ready, 0, 0
+            t.available_at, t.updated_at = now, now
+        elif t.state == TaskState.blocked:
+            t.state, t.updated_at = TaskState.pending, now
+    job.state = JobState.queued
+    job.desired_state = DesiredState.active
+    job.last_error_code = job.last_error = None
+    _touch(job)
+    emit_event(session, job.id, "job_retry", {})
+    session.flush()
+    return job
+
+
+def job_status(session: Session, job_id: str) -> dict[str, Any]:
+    job = get_job(session, job_id)
+    tasks = job_tasks(session, job.id)
+    done = sum(1 for t in tasks if t.state == TaskState.succeeded)
+    return {
+        "id": job.id,
+        "media_id": job.media_id,
+        "state": job.state,
+        "desired_state": job.desired_state,
+        "mode": job.mode,
+        "source_locale": job.source_locale,
+        "target_locale": job.target_locale,
+        "profile": job.profile_name,
+        "progress": {"done": done, "total": len(tasks)},
+        "last_error_code": job.last_error_code,
+        "last_error": job.last_error,
+        "created_at": job.created_at,
+        "updated_at": job.updated_at,
+        "tasks": [
+            {
+                "id": t.id,
+                "stage": t.stage,
+                "engine_id": t.engine_id,
+                "state": t.state,
+                "attempts": t.attempt_count,
+                "last_error_code": t.last_error_code,
+                "last_error": t.last_error,
+            }
+            for t in tasks
+        ],
+    }
+
+
+def list_jobs(session: Session) -> list[dict[str, Any]]:
+    jobs = session.scalars(select(Job).order_by(Job.created_at)).all()
+    return [
+        {"id": j.id, "media_id": j.media_id, "state": j.state, "mode": j.mode,
+         "target_locale": j.target_locale, "profile": j.profile_name, "created_at": j.created_at}
+        for j in jobs
+    ]  # fmt: skip
