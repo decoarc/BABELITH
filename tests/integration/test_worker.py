@@ -30,7 +30,7 @@ def _profiles(tmp: Path, behavior: dict[str, Any]) -> Path:
     d.mkdir(exist_ok=True)
     shutil.copy(REPO / "config" / "profiles" / "fake.yaml", d / "fake.yaml")
     prof = yaml.safe_load((d / "fake.yaml").read_text("utf-8"))
-    prof["params"] = {"asr": {"behavior": behavior}}
+    prof["params"]["asr"] = {"model": "fake", "behavior": behavior}
     (d / "fake.yaml").write_text(yaml.safe_dump(prof), encoding="utf-8")
     return d
 

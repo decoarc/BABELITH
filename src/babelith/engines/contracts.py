@@ -11,6 +11,15 @@ class _Contract(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class ModelSpec(_Contract):
+    """A loadable model. ``dir`` is relative to ``<workspace>/models``; "" means no weights."""
+
+    model_id: str
+    model_revision: str
+    dir: str
+    license_status: Literal["ok", "non_commercial", "unknown"] = "unknown"
+
+
 class EngineDescriptor(_Contract):
     engine_id: str
     engine_version: str = "0"
@@ -31,6 +40,7 @@ class EngineDescriptor(_Contract):
     runtime: str | None = None
     entry: str | None = None
     launcher: Literal["core", "uv"] = "uv"
+    models: dict[str, ModelSpec] = {}
 
 
 class ASRRequest(_Contract):

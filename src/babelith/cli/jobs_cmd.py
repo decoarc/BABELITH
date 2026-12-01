@@ -53,7 +53,10 @@ def create(
         registry = load_registry(app_ctx.engines_path)
         with app_ctx.session() as s:
             req = JobRequest(media, source, target, mode, profile, idempotency_key)
-            job, created = create_job(s, req, app_ctx.profiles_dir, registry, app_ctx.settings)
+            job, created = create_job(
+                s, req, app_ctx.profiles_dir, registry, app_ctx.settings,
+                models_root=app_ctx.ws.models_dir,
+            )  # fmt: skip
             out = {"id": job.id, "created": created, "state": job.state}
     except BabelithError as e:
         fail(e)

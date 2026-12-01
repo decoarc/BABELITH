@@ -13,12 +13,13 @@ from sqlalchemy.orm import Session
 from babelith.application.events import emit_event
 from babelith.application.planning import STAGE_ORDER, plan_tasks, resolve_engines
 from babelith.application.tasks import update_job_completion
-from babelith.config.settings import Settings, load_profile
+from babelith.config.settings import Profile, Settings, load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.locale import normalize_locale
 from babelith.domain.states import DesiredState, JobMode, JobState, TaskState
-from babelith.engines.contracts import EngineDescriptor
+from babelith.engines.contracts import EngineDescriptor, ModelSpec
+from babelith.engines.registry import require_model
 from babelith.infrastructure.db.models import Job, MediaAsset, Task
 from babelith.util.canonical import canonical_json
 from babelith.util.hashing import config_hash, sha256_hex
@@ -60,6 +61,23 @@ def _request_hash(req: JobRequest) -> str:
     return sha256_hex(canonical_json(data))
 
 
+def resolve_models(
+    profile: Profile, engines: dict[str, EngineDescriptor], models_root: Path | None
+) -> dict[str, ModelSpec]:
+    """Model of every stage whose engine declares models; MODEL_NOT_INSTALLED if absent."""
+    out: dict[str, ModelSpec] = {}
+    for stage, desc in engines.items():
+        if not desc.models:
+            continue
+        model_id = profile.params.get(stage, {}).get("model")
+        if not isinstance(model_id, str):
+            raise BabelithError(
+                ErrorCode.INVALID_INPUT, f"perfil {profile.name!r} sem params.{stage}.model"
+            )
+        out[stage], _ = require_model(desc, model_id, models_root)
+    return out
+
+
 def get_job(session: Session, job_id: str) -> Job:
     job = session.get(Job, job_id)
     if job is None:
@@ -73,6 +91,8 @@ def create_job(
     profiles_dir: Path,
     registry: dict[str, EngineDescriptor],
     settings: Settings,
+    *,
+    models_root: Path | None = None,
 ) -> tuple[Job, bool]:
     req = _normalized(req)
     rhash = _request_hash(req)
@@ -88,10 +108,12 @@ def create_job(
         raise BabelithError(ErrorCode.INVALID_INPUT, f"mídia não encontrada: {req.media_id}")
     profile = load_profile(req.profile_name, profiles_dir)
     engines = resolve_engines(profile, registry)
+    models = resolve_models(profile, engines, models_root)
     snapshot: dict[str, Any] = {
         "profile": profile.model_dump(),
         "settings": settings.model_dump(),
         "engines": {k: v.model_dump() for k, v in engines.items()},
+        "models": {k: v.model_dump() for k, v in models.items()},
     }
     now = utcnow_iso()
     job = Job(

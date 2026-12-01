@@ -150,3 +150,44 @@ def test_status_has_no_text(db_session: Session, registry: dict[str, EngineDescr
     assert [s["stage"] for s in st["tasks"]] == ["extract_audio", "asr"]
     with pytest.raises(BabelithError):
         job_status(db_session, "job_nope")
+
+
+def _weights(root: Path, name: str = "large-v3") -> Path:
+    (root / name).mkdir(parents=True)
+    (root / name / "model.bin").write_bytes(b"x")
+    return root
+
+
+def test_create_job_balanced_with_weights_creates_job(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    m = make_media(db_session)
+    req = _req(m.id, profile="balanced")
+    job, created = create_job(
+        db_session, req, PROFILES, registry, Settings(), models_root=_weights(tmp_path)
+    )
+    assert created and "edaa852ec7e145841d8ffdb056a99866b5f0a478" in job.profile_snapshot_json
+
+
+def test_create_job_balanced_with_other_model_only_is_not_installed(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    m = make_media(db_session)
+    with pytest.raises(BabelithError) as e:
+        create_job(db_session, _req(m.id, profile="balanced"), PROFILES, registry, Settings(),
+                   models_root=_weights(tmp_path, "large-v3-turbo"))  # fmt: skip
+    assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
+
+
+@pytest.mark.xfail(strict=True, reason="PIPELINE_M2 chega na Task 5")
+def test_create_job_plans_m2_pipeline(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = create_job(
+        db_session,
+        JobRequest(m.id, "zh-CN", "pt-BR", JobMode.subtitles, "fake", None),
+        PROFILES, registry, Settings(),
+    )  # fmt: skip
+    st = {t.stage: t.state for t in job_tasks(db_session, job.id)}
+    assert st == {"extract_audio": "ready", "plan_chunks": "pending", "merge_transcript": "pending"}

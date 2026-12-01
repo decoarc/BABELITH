@@ -18,7 +18,7 @@ def test_registry_and_require() -> None:
     assert reg["ffmpeg"].kind == "builtin" and reg["ffmpeg"].gpu is False
     assert all(d.local_only for d in reg.values())
     with pytest.raises(BabelithError) as e:
-        require_engine(reg, "faster_whisper")
+        require_engine(reg, "qwen3_asr")
     assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
 
 
