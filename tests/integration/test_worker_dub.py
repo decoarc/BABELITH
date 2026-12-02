@@ -24,7 +24,7 @@ pytestmark = pytest.mark.ffmpeg
 
 def make_ctx(
     tmp: Path, adapt: dict[str, Any] | None = None, tts: dict[str, Any] | None = None,
-    upt: int = 2,
+    upt: int = 2, mt: dict[str, Any] | None = None,
 ) -> AppContext:  # fmt: skip
     d = tmp / "profiles"
     d.mkdir(parents=True, exist_ok=True)
@@ -32,6 +32,7 @@ def make_ctx(
     prof["params"]["utterances"]["units_per_task"] = upt
     prof["params"]["adapt"]["behavior"] = adapt or {}
     prof["params"]["tts"]["behavior"] = tts or {}
+    prof["params"]["translate"]["behavior"] = mt or {}
     (d / "fake.yaml").write_text(yaml.safe_dump(prof, allow_unicode=True), "utf-8")
     ctx = open_context(tmp / "ws 明 ação", profiles_dir=d)
     ex = ctx.settings.execution
@@ -227,3 +228,118 @@ def test_no_lesson_text_in_events(tmp_path: Path, audio_1min: Path) -> None:
     with ctx.session() as s:
         payloads = [e.payload_json for e in s.scalars(select(JobEvent))]
     assert texts and not any(t in p for t in texts for p in payloads)
+
+
+# --- TTS (ADR 0006 §5) ---------------------------------------------------------------------
+
+
+def takes(ctx: AppContext, job_id: str) -> list[Any]:
+    from babelith.dub.takes import TakesDoc
+
+    out: list[Any] = []
+    for t in tasks(ctx, job_id, "tts"):
+        if t.state == "succeeded":
+            out += TakesDoc.model_validate_json(output(ctx, t, "takes").read_text("utf-8")).takes
+    return out
+
+
+def all_codes(ctx: AppContext, job_id: str) -> list[tuple[str, str]]:
+    from babelith.application.issues import list_issues
+
+    with ctx.session() as s:
+        return sorted((i.code, i.severity) for i in list_issues(s, job_id))
+
+
+def test_tts_takes_for_every_utterance(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.audio.qa import analyze_wav
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert {t.state for t in tasks(ctx, job_id, "tts")} == {"succeeded"}
+    got = takes(ctx, job_id)
+    assert [k.id for k in got] == [u.id for u in utterances(ctx, job_id).utterances]
+    for k in got:
+        assert k.status == "ok" and k.attempts == 1 and not k.cached and k.target_ms is None
+        s = analyze_wav(Path(k.wav_path))
+        assert s.duration_ms == k.duration_ms > 0 and k.sample_rate == 24_000
+        assert Path(k.wav_path).is_relative_to(ctx.ws.cache_dir / "tts")
+    assert not any(c[0].startswith(("TTS", "DUB")) for c in all_codes(ctx, job_id))
+
+
+def test_tts_retry_then_ok(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, tts={"empty_on": ["sen_00001"], "fail_attempts": 1})
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    k = next(k for k in takes(ctx, job_id) if k.id == "sen_00001")
+    assert (k.status, k.attempts) == ("ok", 2) and k.duration_ms > 0
+    assert not any(c[0] == "TTS_FAILED" for c in all_codes(ctx, job_id))
+
+
+def test_tts_persistent_failure_is_a_blocker(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, tts={"silent_on": ["sen_00001"]})
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    k = next(k for k in takes(ctx, job_id) if k.id == "sen_00001")
+    assert (k.status, k.attempts) == ("failed", 3) and "SILENCE" in k.reasons
+    assert ("TTS_FAILED", "blocker") in all_codes(ctx, job_id)
+    assert {t.state for t in tasks(ctx, job_id, "tts")} == {"succeeded"}
+
+
+def test_tts_over_window_is_flagged(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, tts={"rate_sps": 0.5})  # the voice is far slower than planned
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    got = takes(ctx, job_id)
+    assert got and all(k.target_ms is None for k in got)  # estimates fit: no target sent
+    assert all(k.over_window_ms == k.start_ms + k.duration_ms - k.window_end_ms > 0 for k in got)
+    assert ("DUB_OVER_WINDOW", "warning") in all_codes(ctx, job_id)
+
+
+def test_target_ms_sent_when_estimate_exceeds_budget(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    set_params(ctx, "utterances", safety_margin=0.5)
+    job_id = create(ctx, audio_1min, adaptation_enabled=False)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    by_id = {u.id: u for u in utterances(ctx, job_id).utterances}
+    got = takes(ctx, job_id)
+    over = [k for k in got if by_id[k.id].estimated_ms > by_id[k.id].budget_ms]
+    assert over and all(k.target_ms == by_id[k.id].budget_ms for k in over)
+    assert all(abs(k.duration_ms - k.target_ms) <= 5 for k in over)  # the fake obeys
+    assert all(k.target_ms is None for k in got if k not in over)
+
+
+def test_tts_cache_reused_by_a_second_job(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    a = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    set_params(ctx, "translate", units_per_task=3)  # another job, same utterances
+    b = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    ka, kb = takes(ctx, a), takes(ctx, b)
+    assert kb and all(k.cached for k in kb)
+    assert [k.wav_path for k in ka] == [k.wav_path for k in kb]
+
+
+def test_missing_translation_skipped(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, mt={"cjk_on": ["sen_00002"]})
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    ids = [k.id for k in takes(ctx, job_id)]
+    assert ids and "sen_00002" not in ids
+
+
+@pytest.mark.slow
+def test_tts_oom_fails_the_task_cleanly(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.infrastructure.db.models import TaskAttempt
+
+    ctx = make_ctx(tmp_path, tts={"fail_code_on": {"OOM": 1}}, upt=40)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)  # returns: the worker survives the OOM
+    (tts,) = tasks(ctx, job_id, "tts")
+    with ctx.session() as s:
+        codes = [a.error_code for a in s.scalars(
+            select(TaskAttempt).where(TaskAttempt.task_id == tts.id))]  # fmt: skip
+    assert codes and set(codes) == {"OOM"} and tts.state == "failed"
+    assert {t.state for t in tasks(ctx, job_id, "adapt")} == {"succeeded"}
+    assert dub_units(ctx, job_id)  # earlier artifacts intact

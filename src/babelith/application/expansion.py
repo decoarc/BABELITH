@@ -24,6 +24,7 @@ from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.states import TaskState
 from babelith.dub.doc import DubDoc, issues_from_dub
+from babelith.dub.takes import TakesDoc, issues_from_takes
 from babelith.dub.utterances import UtterancesDoc
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
@@ -357,6 +358,27 @@ def sync_dub_issues(session: Session, ws: Workspace, task: Task) -> int:
     return len(specs)
 
 
+def sync_take_issues(session: Session, ws: Workspace, task: Task) -> int:
+    """Replace the issues of one tts batch with those implied by its takes artifact."""
+    try:
+        raw = _output_path(session, ws, task, "takes").read_text("utf-8")
+        doc = TakesDoc.model_validate_json(raw)
+    except ValidationError as e:
+        msg = f"takes ilegíveis: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"takes ilegíveis: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    unit = f"tts:{task.unit_key}"
+    clear_issues(session, task.job_id, unit)
+    specs = issues_from_takes(doc)
+    for spec in specs:
+        open_issue(session, task.job_id, unit_key=unit, code=spec.code, severity=spec.severity,
+                   message=spec.message, excerpt=spec.excerpt, start_ms=spec.start_ms,
+                   end_ms=spec.end_ms)  # fmt: skip
+    return len(specs)
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":
@@ -373,6 +395,8 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         sync_subtitle_issues(session, ws, task)
     elif task.stage == "adapt":
         sync_dub_issues(session, ws, task)
+    elif task.stage == "tts":
+        sync_take_issues(session, ws, task)
     elif task.stage == "plan_utterances":
         job = session.get(Job, task.job_id)
         assert job is not None

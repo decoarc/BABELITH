@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import Any
 
 from babelith.adaptation.budget import estimate_ms, target_syllables
 from babelith.adaptation.prompt import ADAPT_PROMPT_V2, prompt_hash
 from babelith.application import stages as st
+from babelith.audio.qa import analyze_wav
 from babelith.audio.vad import speech_onsets
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.dub.adapt_validate import AdaptVerdict, validate_adaptation, validate_ids
 from babelith.dub.cache import JsonCache, cache_key
 from babelith.dub.doc import DubDoc, DubUnit
+from babelith.dub.takes import Take, TakesDoc
+from babelith.dub.tts_cache import TTSCache, tts_cache_key
 from babelith.dub.utterances import (
     UnitSpan,
     Utterance,
@@ -21,13 +25,23 @@ from babelith.dub.utterances import (
     neighbours,
     plan_utterances,
 )
-from babelith.engines.contracts import AdaptBatchRequest, AdaptBatchResult, AdaptItemIn
+from babelith.engines.contracts import (
+    AdaptBatchRequest,
+    AdaptBatchResult,
+    AdaptItemIn,
+    TTSBatchRequest,
+    TTSBatchResult,
+    TTSItemIn,
+    TTSVoice,
+)
 from babelith.infrastructure.db.models import Job
 from babelith.translate.units import SentencesDoc, batch_ordinal
+from babelith.voices.profile import NO_VOICE, load_voice
 
 # Bump when the stage's algorithm changes (fingerprint input).
 UTTER_ALGO_VERSION = 1
 ADAPT_ALGO_VERSION = 1
+TTS_ALGO_VERSION = 1
 
 
 def job_voice(ctx: st.StageContext) -> dict[str, Any]:
@@ -242,15 +256,161 @@ def run_adapt(ctx: st.StageContext) -> st.StageOutcome:
     )  # fmt: skip
 
 
+def _tts_voice(ctx: st.StageContext) -> TTSVoice:
+    snap = job_voice(ctx)
+    vid = str(snap.get("id") or NO_VOICE)
+    if vid == NO_VOICE:
+        return TTSVoice(id=NO_VOICE, reference_wav=None, reference_text=None,
+                        reference_sha256=None)  # fmt: skip
+    v = load_voice(ctx.ws.voices_dir, vid)
+    if v.reference_sha256 != snap.get("reference_sha256"):
+        msg = f"a referência da voz {vid!r} mudou desde a criação do job"
+        raise BabelithError(ErrorCode.INVALID_INPUT, msg)
+    return TTSVoice(id=vid, reference_wav=v.reference_wav, reference_text=v.reference_text,
+                    reference_sha256=v.reference_sha256)  # fmt: skip
+
+
+def take_defects(path: Path, max_silence_ratio: float) -> list[str]:
+    """Reasons to re-synthesize a take, measured in the core (ADR 0006 §5)."""
+    try:
+        s = analyze_wav(path)
+    except (OSError, RuntimeError, ValueError):
+        return ["UNREADABLE"]
+    if s.duration_ms <= 0:
+        return ["EMPTY"]
+    out: list[str] = []
+    if s.clipped_ratio > 0:
+        out.append("CLIPPING")
+    if s.silence_ratio > max_silence_ratio:
+        out.append("SILENCE")
+    return out
+
+
+def run_tts(ctx: st.StageContext) -> st.StageOutcome:
+    """Synthesize one batch (ADR 0006 §5).
+
+    Cache hits are reused; the rest go to the engine in one request per attempt. Each take is
+    measured here; empty, clipped or mostly silent takes are retried with ``seed + attempt``
+    (at most ``max_retries``). Persistent failure gives a ``failed`` take (TTS_FAILED).
+    """
+    _doc, batch, ordinal = batch_utterances(ctx)
+    dub_path = ctx.inputs.get(f"dub@{ctx.task.unit_key}")
+    if dub_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"adaptação ausente: {ctx.task.unit_key}")
+    dub_doc = st._read_model(DubDoc, dub_path, "adaptação")  # pyright: ignore[reportPrivateUsage]
+    dub = {d.id: d for d in dub_doc.units}
+    p = ctx.params
+    snap: dict[str, Any] = json.loads(ctx.job.profile_snapshot_json)
+    desc: dict[str, Any] = snap["engines"]["tts"]
+    model = _snap_model(ctx.job, "tts")
+    revision = str(model.get("model_revision") or desc.get("model_revision") or "")
+    can_target = "duration_control" in (desc.get("capabilities") or [])
+    engine_params = {k: v for k, v in p.items() if k != "behavior"}
+    seed = int(p.get("seed", 0))
+    max_retries = int(p.get("max_retries", 2))
+    max_silence = float(p.get("max_silence_ratio", 0.5))
+    voice = _tts_voice(ctx)
+    cache = TTSCache(ctx.ws.cache_dir)
+
+    plan: dict[str, tuple[str, int | None, str]] = {}  # id -> (text, target_ms, cache key)
+    for u in batch:
+        d = dub.get(u.id)
+        if d is None:
+            raise BabelithError(ErrorCode.INVALID_INPUT, f"unidade sem adaptação: {u.id}")
+        target = d.budget_ms if can_target and d.estimated_ms > d.budget_ms else None
+        key = tts_cache_key(dub_text=d.dub_text, target_ms=target,
+                            voice_sha=voice.reference_sha256, engine_id=ctx.task.engine_id,
+                            model_revision=revision, params=engine_params, seed=seed)  # fmt: skip
+        plan[u.id] = (d.dub_text, target, key)
+
+    def make_take(u: Utterance, **kw: Any) -> Take:
+        text, target, _ = plan[u.id]
+        dur = int(kw.get("duration_ms", 0))
+        over = max(0, u.start_ms + dur - u.window_end_ms) if kw.get("status") == "ok" else 0
+        return Take(id=u.id, start_ms=u.start_ms, window_end_ms=u.window_end_ms, dub_text=text,
+                    target_ms=target, over_window_ms=over, **kw)  # fmt: skip
+
+    done: dict[str, Take] = {}
+    pending: list[Utterance] = []
+    for u in batch:
+        hit = cache.get(plan[u.id][2])
+        if hit is not None:
+            done[u.id] = make_take(u, wav_path=str(hit.path), duration_ms=hit.duration_ms,
+                                   sample_rate=hit.sample_rate, attempts=0, cached=True,
+                                   status="ok")  # fmt: skip
+        else:
+            pending.append(u)
+
+    attempts = {u.id: 0 for u in pending}
+    reasons: dict[str, list[str]] = {u.id: [] for u in pending}
+    synthesized = 0
+    engine: dict[str, Any] = {}
+    for attempt in range(max_retries + 1):
+        if not pending:
+            break
+        out = ctx.work_dir / f"tts_attempt{attempt}.json"
+        req = TTSBatchRequest(
+            schema_version=1, kind="tts", locale=ctx.job.target_locale, voice=voice,
+            items=[TTSItemIn(id=u.id, text=plan[u.id][0], target_ms=plan[u.id][1])
+                   for u in pending],
+            seed=seed + attempt, attempt=attempt, params=engine_params,
+            out_dir=str(ctx.work_dir / f"takes{attempt}"), output_path=str(out),
+        )  # fmt: skip
+        runtime = st._runtime(ctx)  # pyright: ignore[reportPrivateUsage]
+        runtime.request(req.model_dump(mode="json"))
+        result = st._read_model(  # pyright: ignore[reportPrivateUsage]
+            TTSBatchResult, out, "saída do TTS"
+        )
+        engine = {"engine_id": result.engine_id, "model_id": result.model_id,
+                  "model_revision": result.model_revision}  # fmt: skip
+        synthesized += result.synthesized
+        got = {k.id: k for k in result.items}
+        retry: list[Utterance] = []
+        for u in pending:
+            attempts[u.id] += 1
+            k = got.get(u.id)
+            wav = Path(k.wav_path) if k is not None else None
+            bad = ["MISSING"] if wav is None else take_defects(wav, max_silence)
+            if wav is not None and not bad:
+                s = analyze_wav(wav)
+                c = cache.put(plan[u.id][2], wav, duration_ms=s.duration_ms,
+                              sample_rate=s.sample_rate)  # fmt: skip
+                done[u.id] = make_take(u, wav_path=str(c.path), duration_ms=c.duration_ms,
+                                       sample_rate=c.sample_rate, attempts=attempts[u.id],
+                                       cached=False, status="ok")  # fmt: skip
+            else:
+                reasons[u.id] = bad
+                retry.append(u)
+        pending = retry
+    for u in pending:
+        done[u.id] = make_take(u, wav_path="", duration_ms=0, sample_rate=0,
+                               attempts=attempts[u.id], cached=False, status="failed",
+                               reasons=reasons[u.id])  # fmt: skip
+    doc = TakesDoc(schema_version=1, batch_ordinal=ordinal, engine=engine, voice_id=voice.id,
+                   synthesized=synthesized, takes=[done[u.id] for u in batch])  # fmt: skip
+    path = ctx.work_dir / "takes.json"
+    path.write_text(doc.model_dump_json(), encoding="utf-8")
+    return st.StageOutcome(
+        [("takes", path, "dub_takes", "json")],
+        {"units": len(batch), "synthesized": synthesized,
+         "cached": sum(k.cached for k in doc.takes),
+         "failed": sum(k.status == "failed" for k in doc.takes),
+         "over_window": sum(k.over_window_ms > 0 for k in doc.takes)},
+    )  # fmt: skip
+
+
 DUB_EXECUTORS: dict[str, st.StageExecutor] = {
     "plan_utterances": run_plan_utterances,
     "adapt": run_adapt,
+    "tts": run_tts,
 }
 DUB_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "plan_utterances": frozenset({"utterances"}),
     "adapt": frozenset({"dub"}),
+    "tts": frozenset({"takes"}),
 }
 DUB_ALGO_VERSIONS: dict[str, int] = {
     "plan_utterances": UTTER_ALGO_VERSION,
     "adapt": ADAPT_ALGO_VERSION,
+    "tts": TTS_ALGO_VERSION,
 }
