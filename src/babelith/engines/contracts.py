@@ -239,6 +239,7 @@ class TTSItemIn(_Contract):
     id: str
     text: str
     target_ms: int | None = None
+    file: str | None = None  # WAV file stem in out_dir (default: id); written temp + rename
 
 
 class TTSBatchRequest(_Contract):

@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
-from babelith.application.expansion import after_success
+from babelith.application.expansion import after_success, tts_takes_intact
 from babelith.application.issues import has_open_blockers, has_open_warnings
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode, is_retryable
@@ -369,6 +369,8 @@ def try_cache_hit(
         if not arts or any(a is None or not verify(session, ws, a) for _, a in arts):
             continue
         if not required_roles <= {o.role for o, _ in arts}:
+            continue
+        if not tts_takes_intact(session, ws, donor):  # its WAVs were deleted from the cache
             continue
         owned = _still_owned(session, claim)
         if owned is None:

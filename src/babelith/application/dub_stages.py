@@ -336,6 +336,23 @@ def run_tts(ctx: st.StageContext) -> st.StageOutcome:
         return Take(id=u.id, start_ms=u.start_ms, window_end_ms=u.window_end_ms, dub_text=text,
                     target_ms=target, over_window_ms=over, **kw)  # fmt: skip
 
+    staging = cache.staging_dir
+    staging.mkdir(parents=True, exist_ok=True)
+
+    def harvest(u: Utterance, wav: Path) -> list[str]:
+        """Move one finished take into the cache; returns its defects (then it is dropped)."""
+        bad = take_defects(wav, max_silence)
+        if not bad:
+            s = analyze_wav(wav)
+            cache.put(plan[u.id][2], wav, duration_ms=s.duration_ms, sample_rate=s.sample_rate)
+        wav.unlink(missing_ok=True)
+        return bad
+
+    for u in batch:  # takes finished by an interrupted earlier attempt (kill, crash, OOM)
+        staged = staging / f"{plan[u.id][2]}.wav"
+        if staged.is_file() and cache.get(plan[u.id][2]) is None:
+            harvest(u, staged)
+
     done: dict[str, Take] = {}
     pending: list[Utterance] = []
     for u in batch:
@@ -357,10 +374,10 @@ def run_tts(ctx: st.StageContext) -> st.StageOutcome:
         out = ctx.work_dir / f"tts_attempt{attempt}.json"
         req = TTSBatchRequest(
             schema_version=1, kind="tts", locale=ctx.job.target_locale, voice=voice,
-            items=[TTSItemIn(id=u.id, text=plan[u.id][0], target_ms=plan[u.id][1])
-                   for u in pending],
+            items=[TTSItemIn(id=u.id, text=plan[u.id][0], target_ms=plan[u.id][1],
+                             file=plan[u.id][2]) for u in pending],
             seed=seed + attempt, attempt=attempt, params=engine_params,
-            out_dir=str(ctx.work_dir / f"takes{attempt}"), output_path=str(out),
+            out_dir=str(staging), output_path=str(out),
         )  # fmt: skip
         runtime = st._runtime(ctx)  # pyright: ignore[reportPrivateUsage]
         runtime.request(req.model_dump(mode="json"))
@@ -375,12 +392,13 @@ def run_tts(ctx: st.StageContext) -> st.StageOutcome:
         for u in pending:
             attempts[u.id] += 1
             k = got.get(u.id)
-            wav = Path(k.wav_path) if k is not None else None
-            bad = ["MISSING"] if wav is None else take_defects(wav, max_silence)
-            if wav is not None and not bad:
-                s = analyze_wav(wav)
-                c = cache.put(plan[u.id][2], wav, duration_ms=s.duration_ms,
-                              sample_rate=s.sample_rate)  # fmt: skip
+            wav = staging / f"{plan[u.id][2]}.wav"
+            if k is None or Path(k.wav_path).resolve() != wav.resolve() or not wav.is_file():
+                bad = ["MISSING"]
+            else:
+                bad = harvest(u, wav)
+            c = cache.get(plan[u.id][2]) if not bad else None
+            if c is not None:
                 done[u.id] = make_take(u, wav_path=str(c.path), duration_ms=c.duration_ms,
                                        sample_rate=c.sample_rate, attempts=attempts[u.id],
                                        cached=False, status="ok")  # fmt: skip
@@ -430,7 +448,7 @@ def run_build_dub_preview(ctx: st.StageContext) -> st.StageOutcome:
             continue
         src = Path(k.wav_path)
         if not src.is_file():
-            msg = f"take ausente no cache ({k.id}): refaça o lote tts com `jobs retry`"
+            msg = f"take ausente no cache ({k.id}): rode `babelith jobs retry {ctx.job.id}`"
             raise BabelithError(ErrorCode.INVALID_INPUT, msg)
         dst = r48 / f"{k.id}.wav"
         try:

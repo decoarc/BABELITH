@@ -445,3 +445,48 @@ def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: P
     with ctx.session() as s, pytest.raises(BabelithError) as e:
         apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "x")
     assert e.value.details.get("exit") == 5
+
+
+# --- final review fixes ---------------------------------------------------------------------
+
+
+def test_crash_mid_batch_reuses_finished_takes(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.infrastructure.db.models import TaskAttempt
+
+    ctx = make_ctx(tmp_path, tts={"crash_once_after": 2}, upt=40)  # one batch, dies after 2 takes
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    (tts,) = tasks(ctx, job_id, "tts")
+    with ctx.session() as s:
+        statuses = [a.status for a in s.scalars(
+            select(TaskAttempt).where(TaskAttempt.task_id == tts.id))]  # fmt: skip
+    assert tts.state == "succeeded" and len(statuses) == 2, statuses
+    n = len(utterances(ctx, job_id).utterances)
+    assert synthesized(ctx, tts) == n - 2  # the 2 takes written before the crash were kept
+    assert sum(k.cached for k in takes(ctx, job_id)) == 2
+    assert not list((ctx.ws.cache_dir / "tts" / "staging").glob("*.partial*"))
+
+
+def test_deleted_cache_recovers_with_jobs_retry(tmp_path: Path, audio_1min: Path) -> None:
+    import shutil
+
+    from babelith.application.edits import apply_dub_edit
+    from babelith.application.jobs import get_job, retry_job
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    shutil.rmtree(ctx.ws.cache_dir / "tts")  # the user frees disk
+    target = utterances(ctx, job_id).utterances[0].id
+    with ctx.session() as s:
+        apply_dub_edit(s, ctx.ws, job_id, target, "Fala nova.")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        job = get_job(s, job_id)
+        if job.state == "failed":  # the preview found takes missing: `jobs retry` must recover
+            assert "jobs retry" in (job.last_error or "")
+            retry_job(s, job_id, ctx.ws)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s:
+        assert get_job(s, job_id).state == "completed"
+    assert all(Path(k.wav_path).is_file() for k in takes(ctx, job_id))

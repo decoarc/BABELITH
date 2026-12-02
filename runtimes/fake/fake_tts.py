@@ -4,13 +4,15 @@ Launcher ``core`` (reuses the core's PT-BR syllable counter). Writes a 24 kHz si
 ``syllables / rate_sps`` seconds (behaviour ``rate_sps``, default 6.0), or ``target_ms`` when
 given (``duration_control``). Per-item
 injections, lists of item ids: ``empty_on`` (0 samples), ``clip_on`` (full-scale square),
-``silent_on`` (zeros). ``fail_attempts: n`` limits them to attempts ``0..n-1``. The
+``silent_on`` (zeros). ``fail_attempts: n`` limits them to attempts ``0..n-1``.
+``crash_once_after: k`` kills the process after writing k takes (once per out_dir). The
 process-level behaviours of ``FakeASR`` (crash_on, fail_code_on, delay_ms, ...) apply too.
 """
 
 from __future__ import annotations
 
 import math
+import os
 import signal
 import struct
 import sys
@@ -68,9 +70,16 @@ class FakeTTS(FakeASR):
                 kind = "clip"
             elif self._hit("silent_on", iid, inject):
                 kind = "silent"
-            wav = out_dir / f"{iid}.wav"
-            _write_wav(wav, int(ms), kind)
+            wav = out_dir / f"{it.get('file') or iid}.wav"
+            tmp = wav.with_name(f"{wav.stem}.{os.getpid()}.partial.wav")
+            _write_wav(tmp, int(ms), kind)
+            os.replace(tmp, wav)
             items.append({"id": iid, "wav_path": str(wav), "sample_rate": SR})
+            crash_after = self.behavior.get("crash_once_after")
+            marker = out_dir / ".fake_crashed"
+            if crash_after is not None and len(items) == int(crash_after) and not marker.exists():
+                marker.write_text("1", encoding="utf-8")
+                os._exit(1)  # simulated kill mid-batch (first process only)
         out = Path(payload["output_path"])
         self._write(out, {
             "schema_version": 1, "engine_id": "fake_tts", "model_id": "fake",

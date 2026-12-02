@@ -151,8 +151,10 @@ def cancel(ctx: typer.Context, job_id: str) -> None:
 
 @jobs_app.command("retry")
 def retry(ctx: typer.Context, job_id: str) -> None:
-    """Reenfileira um job failed, mantendo o histórico de tentativas."""
-    _action(ctx, retry_job, job_id)
+    """Reenfileira um job failed, mantendo o histórico de tentativas (e refaz os takes da
+    dublagem apagados do cache)."""
+    ws = _ctx(ctx).ws
+    _action(ctx, lambda s, j: retry_job(s, j, ws), job_id)
 
 
 def _hms(ms: int | None) -> str:

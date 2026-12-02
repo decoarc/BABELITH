@@ -41,6 +41,12 @@ class TTSCache:
     def __init__(self, cache_root: Path) -> None:
         self.dir = cache_root / "tts"
 
+    @property
+    def staging_dir(self) -> Path:
+        """Where runtimes write finished takes (``<key>.wav``, temp + rename) before the core
+        measures and caches them: survives kills, never read as a cache hit."""
+        return self.dir / "staging"
+
     def _paths(self, key: str) -> tuple[Path, Path]:
         if len(key) != 64 or not all(c in "0123456789abcdef" for c in key):
             raise ValueError("chave de cache inválida")

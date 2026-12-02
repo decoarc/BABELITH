@@ -298,11 +298,21 @@ def cancel_job(session: Session, job_id: str) -> Job:
     return job
 
 
-def retry_job(session: Session, job_id: str) -> Job:
+def retry_job(session: Session, job_id: str, ws: Workspace | None = None) -> Job:
+    """Failed tasks go back to the queue; with ``ws``, so do succeeded ``tts`` batches whose
+    takes were deleted from the cache (the preview needs them again)."""
     job = get_job(session, job_id)
     if job.state != JobState.failed:
         raise JobConflict(f"retry só vale para job failed (atual: {job.state})")
     now = utcnow_iso()
+    if ws is not None:
+        from babelith.application.expansion import tts_takes_intact
+        from babelith.application.tasks import reset_tasks
+
+        stale = [t for t in job_tasks(session, job.id)
+                 if t.stage == "tts" and t.state == TaskState.succeeded
+                 and not tts_takes_intact(session, ws, t)]  # fmt: skip
+        reset_tasks(session, stale)
     for t in job_tasks(session, job.id):
         if t.state == TaskState.failed:
             t.state, t.attempt_count, t.interrupted_count = TaskState.ready, 0, 0

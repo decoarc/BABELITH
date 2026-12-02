@@ -115,7 +115,28 @@ def test_oom_maps_frees_and_hides_text(core: Any, tmp_path: Path) -> None:
         core.TTSCore(b, META).handle(_req(tmp_path, [{"id": "u1", "text": "texto secreto"}]),
                                      lambda *_: None)  # fmt: skip
     assert e.value.code == "OOM" and b.freed == 1 and "secreto" not in e.value.message
-    b.fail = ValueError("texto secreto")
-    with pytest.raises(core.rt_protocol.EngineFailure) as e:
-        core.TTSCore(b, META).handle(_req(tmp_path, [{"id": "u1", "text": "x"}]), lambda *_: None)
-    assert e.value.code == "UNKNOWN" and "secreto" not in e.value.message
+
+
+def test_one_failing_item_is_left_out_not_the_batch(core: Any, tmp_path: Path) -> None:
+    class Picky(FakeBackend):
+        def synthesize(self, text: str, prompt: Any, target_ms: int | None, seed: int,
+                       path: Path) -> int:  # fmt: skip
+            if text == "ruim":
+                raise ValueError("texto secreto")
+            return super().synthesize(text, prompt, target_ms, seed, path)
+
+    items = [{"id": "u1", "text": "a"}, {"id": "u2", "text": "ruim"}, {"id": "u3", "text": "c"}]
+    core.TTSCore(Picky(), META).handle(_req(tmp_path, items), lambda *_: None)
+    out = json.loads((tmp_path / "out.json").read_text("utf-8"))
+    assert [i["id"] for i in out["items"]] == ["u1", "u3"] and out["synthesized"] == 2
+    assert any("u2" in w and "ValueError" in w for w in out["warnings"])
+    assert not any("secreto" in w for w in out["warnings"])
+
+
+def test_items_are_written_atomically_under_their_file_name(core: Any, tmp_path: Path) -> None:
+    b = FakeBackend()
+    core.TTSCore(b, META).handle(_req(tmp_path, [{"id": "u1", "text": "a", "file": "f" * 64}]),
+                                 lambda *_: None)  # fmt: skip
+    out = json.loads((tmp_path / "out.json").read_text("utf-8"))
+    assert Path(out["items"][0]["wav_path"]).name == "f" * 64 + ".wav"
+    assert sorted(p.name for p in (tmp_path / "takes").iterdir()) == ["f" * 64 + ".wav"]

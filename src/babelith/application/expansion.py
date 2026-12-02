@@ -382,6 +382,20 @@ def sync_take_issues(session: Session, ws: Workspace, task: Task) -> int:
     return len(specs)
 
 
+def tts_takes_intact(session: Session, ws: Workspace, task: Task) -> bool:
+    """Every ``ok`` take of a succeeded tts task still exists on disk (takes live in the
+    cache, which the user may delete). Not a tts task or no output → True/False as usual."""
+    if task.stage != "tts":
+        return True
+    try:
+        doc = TakesDoc.model_validate_json(
+            _output_path(session, ws, task, "takes").read_text("utf-8")
+        )
+    except (BabelithError, OSError, ValueError, ValidationError):
+        return False
+    return all(Path(k.wav_path).is_file() for k in doc.takes if k.status == "ok")
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":

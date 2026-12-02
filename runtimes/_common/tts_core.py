@@ -57,6 +57,9 @@ def _validate(payload: dict[str, Any]) -> list[dict[str, Any]]:
             raise Failure("INVALID_INPUT", "id de item inválido ou repetido")
         if not str(it.get("text") or "").strip():
             raise Failure("INVALID_INPUT", f"item sem texto: {iid}")
+        stem = str(it.get("file") or iid)
+        if not _SAFE_ID.match(stem) or ".." in stem:
+            raise Failure("INVALID_INPUT", f"nome de arquivo inválido: {iid}")
         seen.add(iid)
     return items
 
@@ -97,9 +100,20 @@ class TTSCore:
             if prompt is None and voice.get("id") not in (None, "none"):
                 warnings.append("voz sem referência")
             for n, it in enumerate(items):
-                wav = out_dir / f"{it['id']}.wav"
+                wav = out_dir / f"{it.get('file') or it['id']}.wav"
+                tmp = wav.with_name(f"{wav.stem}.{os.getpid()}.partial.wav")
                 target = int(it["target_ms"]) if dc and it.get("target_ms") else None
-                sr = self.backend.synthesize(str(it["text"]), prompt, target, seed + n, wav)
+                try:
+                    sr = self.backend.synthesize(str(it["text"]), prompt, target, seed + n, tmp)
+                    os.replace(tmp, wav)  # a take is complete or absent, never partial
+                except Failure:
+                    raise
+                except Exception as e:  # noqa: BLE001 - one bad item must not sink the batch
+                    tmp.unlink(missing_ok=True)
+                    if self.backend.is_oom(e):
+                        raise
+                    warnings.append(f"item {it['id']} falhou: {type(e).__name__}")
+                    continue
                 out_items.append({"id": str(it["id"]), "wav_path": str(wav), "sample_rate": sr})
                 progress((n + 1) / len(items), "tts")
         except Failure:
