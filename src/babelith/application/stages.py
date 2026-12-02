@@ -342,7 +342,7 @@ CUES_ALGO_VERSION = 1
 def algo_version(stage: str) -> str | None:
     """Algorithm version of a stage (fingerprint input), read at call time."""
     versions = {"segment_sentences": SENTENCES_ALGO_VERSION, "translate": TRANSLATE_ALGO_VERSION,
-                "build_subtitles": CUES_ALGO_VERSION}  # fmt: skip
+                "build_subtitles": CUES_ALGO_VERSION, **DUB_ALGO_VERSIONS}  # fmt: skip
     v = versions.get(stage)
     return None if v is None else str(v)
 
@@ -524,17 +524,15 @@ def _report(rep: ReadabilityReport, cues: list[Cue]) -> dict[str, Any]:
             "too_long": len(rep.too_long)}  # fmt: skip
 
 
-def run_build_subtitles(ctx: StageContext) -> StageOutcome:
-    t_path, s_path = ctx.inputs.get("transcript"), ctx.inputs.get("sentences")
-    if t_path is None or s_path is None:
-        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ou sentenças ausentes")
-    transcript = _read_model(TranscriptDoc, t_path, "transcrição")
-    doc = _read_model(SentencesDoc, s_path, "sentenças")
+def translations_from_inputs(
+    inputs: dict[str, Path], doc: SentencesDoc
+) -> tuple[dict[str, str], list[str]]:
+    """Translated text per unit id and the ids left without translation, from the
+    ``translation_batch@…`` inputs. Every unit of ``doc`` must be covered."""
     translated: dict[str, str] = {}
     missing: list[str] = []
-    batch_keys = sorted(k for k in ctx.inputs if k.startswith("translation_batch@"))
-    for key in batch_keys:
-        tdoc = _read_model(TranslationDoc, ctx.inputs[key], f"tradução {key.split('@')[1]}")
+    for key in sorted(k for k in inputs if k.startswith("translation_batch@")):
+        tdoc = _read_model(TranslationDoc, inputs[key], f"tradução {key.split('@')[1]}")
         for u in tdoc.units:
             if u.translated_text:
                 translated[u.id] = u.translated_text
@@ -546,6 +544,16 @@ def run_build_subtitles(ctx: StageContext) -> StageOutcome:
         raise BabelithError(
             ErrorCode.INVALID_INPUT, f"{len(absent)} unidades sem resultado de tradução"
         )
+    return translated, missing
+
+
+def run_build_subtitles(ctx: StageContext) -> StageOutcome:
+    t_path, s_path = ctx.inputs.get("transcript"), ctx.inputs.get("sentences")
+    if t_path is None or s_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "transcrição ou sentenças ausentes")
+    transcript = _read_model(TranscriptDoc, t_path, "transcrição")
+    doc = _read_model(SentencesDoc, s_path, "sentenças")
+    translated, missing = translations_from_inputs(ctx.inputs, doc)
     limits = CueLimits.from_params(ctx.params)
     offset = transcript.timeline_offset_ms
     src_cjk, tgt_cjk = is_cjk_locale(doc.locale), is_cjk_locale(ctx.job.target_locale)
@@ -599,3 +607,12 @@ STAGE_EXECUTORS: dict[str, StageExecutor] = {
     "translate": run_translate,
     "build_subtitles": run_build_subtitles,
 }
+
+from babelith.application.dub_stages import (  # noqa: E402  (registers the M4 stages)
+    DUB_ALGO_VERSIONS,
+    DUB_EXECUTORS,
+    DUB_OUTPUT_ROLES,
+)
+
+STAGE_EXECUTORS.update(DUB_EXECUTORS)
+STAGE_OUTPUT_ROLES.update(DUB_OUTPUT_ROLES)

@@ -23,6 +23,7 @@ from babelith.asr.transcript import TranscriptDoc, issues_from_transcript
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.states import TaskState
+from babelith.dub.utterances import UtterancesDoc
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
     Artifact,
@@ -126,7 +127,7 @@ def expand_batches(
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
     engine = str(snapshot["engines"]["translate"]["engine_id"])
     fixed = _job_tasks_by_stage(session, job.id)
-    subs = fixed.get("build_subtitles")
+    downstream = [fixed[n] for n in ("build_subtitles", "plan_utterances") if n in fixed]
     deps = [fixed[d] for d in SPECS["translate"].depends_on if d in fixed]
     created: list[Task] = []
     for key in wanted:
@@ -138,17 +139,80 @@ def expand_batches(
     for t in created:
         for d in deps:
             session.add(TaskDependency(task_id=t.id, depends_on_task_id=d.id))
-        if subs is not None:
-            session.add(TaskDependency(task_id=subs.id, depends_on_task_id=t.id))
+        for down in downstream:
+            session.add(TaskDependency(task_id=down.id, depends_on_task_id=t.id))
     job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
     session.flush()
     return len(created)
 
 
-def units_per_task(job: Job) -> int:
+def dub_batch_keys(n_utterances: int, per_task: int) -> list[str]:
+    return [batch_unit_key(i) for i in range(-(-n_utterances // max(1, per_task)))]
+
+
+def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per_task: int) -> int:
+    """Create the ``adapt`` and ``tts`` batch tasks of ``plan_task``'s job (ADR 0006 §1).
+
+    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM) and
+    ``build_dub_preview`` on every ``tts``. Idempotent; another batching is INVALID_OUTPUT.
+    """
+    job = session.get(Job, plan_task.job_id)
+    assert job is not None
+    wanted = dub_batch_keys(n_utterances, per_task)
+    existing = {
+        stage: sorted(session.scalars(
+            select(Task.unit_key).where(Task.job_id == job.id, Task.stage == stage)
+        ).all())
+        for stage in ("adapt", "tts")
+    }  # fmt: skip
+    if existing["adapt"] or existing["tts"]:
+        if existing["adapt"] != wanted or existing["tts"] != wanted:
+            raise BabelithError(
+                ErrorCode.INVALID_OUTPUT, "lotes de dublagem diferentes dos já expandidos"
+            )
+        return 0
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
-    params = snapshot.get("profile", {}).get("params", {}).get("translate", {})
+    fixed = _job_tasks_by_stage(session, job.id)
+    preview = fixed.get("build_dub_preview")
+    created: dict[str, list[Task]] = {"adapt": [], "tts": []}
+    for stage in ("adapt", "tts"):
+        engine = str(snapshot["engines"][stage]["engine_id"])
+        for key in wanted:
+            t = new_task(job, stage, engine, key, plan_task.max_attempts, TaskState.pending,
+                         plan_task.priority)  # fmt: skip
+            session.add(t)
+            created[stage].append(t)
+    session.flush()
+    for a in created["adapt"]:
+        session.add(TaskDependency(task_id=a.id, depends_on_task_id=plan_task.id))
+    for t in created["tts"]:
+        session.add(TaskDependency(task_id=t.id, depends_on_task_id=plan_task.id))
+        for a in created["adapt"]:
+            session.add(TaskDependency(task_id=t.id, depends_on_task_id=a.id))
+        if preview is not None:
+            session.add(TaskDependency(task_id=preview.id, depends_on_task_id=t.id))
+    job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
+    session.flush()
+    return len(wanted) * 2
+
+
+def units_per_task(job: Job, section: str = "translate") -> int:
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    params = snapshot.get("profile", {}).get("params", {}).get(section, {})
     return int(params.get("units_per_task", 40))
+
+
+def load_utterances(session: Session, ws: Workspace, plan_task: Task) -> UtterancesDoc:
+    try:
+        return UtterancesDoc.model_validate_json(
+            _output_path(session, ws, plan_task, "utterances").read_text("utf-8")
+        )
+    except ValidationError as e:
+        msg = f"utterances ilegíveis: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"utterances ilegíveis: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
 
 
 def load_sentences(session: Session, ws: Workspace, sent_task: Task) -> SentencesDoc:
@@ -265,3 +329,8 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         sync_unit_issues(session, ws, task)
     elif task.stage == "build_subtitles":
         sync_subtitle_issues(session, ws, task)
+    elif task.stage == "plan_utterances":
+        job = session.get(Job, task.job_id)
+        assert job is not None
+        doc = load_utterances(session, ws, task)
+        expand_dub_batches(session, task, len(doc.utterances), units_per_task(job, "utterances"))
