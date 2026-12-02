@@ -423,6 +423,21 @@ def _invalidate(session: Session, tasks: Iterable[Task]) -> None:
             _set_task(t, TaskState.pending)
 
 
+def reset_tasks(session: Session, tasks: Iterable[Task]) -> None:
+    """Back to ``pending`` with no outputs, no fingerprint and a fresh attempt budget (a user
+    edit invalidated them, ADR 0006 §6). Never called on a running task."""
+    now = utcnow_iso()
+    for t in tasks:
+        if t.state == TaskState.running:
+            raise ValueError(f"task em execução: {t.id}")
+        _clear_outputs(session, t)
+        t.attempt_count = 0
+        t.available_at = now
+        t.last_error_code = t.last_error = None
+        _set_task(t, TaskState.pending)
+    session.flush()
+
+
 def recover(session: Session, ws: Workspace, worker_session_id: str) -> RecoveryReport:
     killed = kill_orphans(ws)
     interrupted = 0

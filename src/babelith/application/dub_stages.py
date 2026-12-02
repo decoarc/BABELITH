@@ -15,6 +15,7 @@ from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.dub.adapt_validate import AdaptVerdict, validate_adaptation, validate_ids
 from babelith.dub.cache import JsonCache, cache_key
 from babelith.dub.doc import DubDoc, DubUnit
+from babelith.dub.report import build_dub_report
 from babelith.dub.takes import Take, TakesDoc
 from babelith.dub.tts_cache import TTSCache, tts_cache_key
 from babelith.dub.utterances import (
@@ -35,13 +36,18 @@ from babelith.engines.contracts import (
     TTSVoice,
 )
 from babelith.infrastructure.db.models import Job
+from babelith.media.extract import extract_audio
+from babelith.media.ffprobe import FFmpegError
+from babelith.timeline.placement import PlacedClip, render_timeline
 from babelith.translate.units import SentencesDoc, batch_ordinal
 from babelith.voices.profile import NO_VOICE, load_voice
 
 # Bump when the stage's algorithm changes (fingerprint input).
-UTTER_ALGO_VERSION = 1
+UTTER_ALGO_VERSION = 2  # 2: records missing_translation
 ADAPT_ALGO_VERSION = 1
 TTS_ALGO_VERSION = 1
+PREVIEW_ALGO_VERSION = 1
+PREVIEW_SR = 48_000
 
 
 def job_voice(ctx: st.StageContext) -> dict[str, Any]:
@@ -57,7 +63,7 @@ def run_plan_utterances(ctx: st.StageContext) -> st.StageOutcome:
     if wav is None or meta_path is None or s_path is None:
         raise BabelithError(ErrorCode.INVALID_INPUT, "áudio ou sentenças ausentes")
     doc = st._read_model(SentencesDoc, s_path, "sentenças")  # pyright: ignore[reportPrivateUsage]
-    translated, _missing = st.translations_from_inputs(ctx.inputs, doc)
+    translated, missing = st.translations_from_inputs(ctx.inputs, doc)
     meta: dict[str, Any] = json.loads(meta_path.read_text("utf-8"))
     voice = job_voice(ctx)
     rate = float(voice["rate_sps"])
@@ -73,6 +79,7 @@ def run_plan_utterances(ctx: st.StageContext) -> st.StageOutcome:
         timeline_offset_ms=int(meta.get("timeline_offset_ms", 0)),
         audio_duration_ms=int(meta["duration_ms"]), rate_sps=rate,
         rate_calibrated=bool(voice.get("calibrated")), params=dict(p), utterances=utts,
+        missing_translation=sorted(missing),
     )  # fmt: skip
     path = ctx.work_dir / "utterances.json"
     path.write_text(out_doc.model_dump_json(), encoding="utf-8")
@@ -399,18 +406,71 @@ def run_tts(ctx: st.StageContext) -> st.StageOutcome:
     )  # fmt: skip
 
 
+def _batch_docs(ctx: st.StageContext, role: str, model: Any, what: str) -> list[Any]:
+    keys = sorted(k for k in ctx.inputs if k.startswith(f"{role}@"))
+    return [st._read_model(model, ctx.inputs[k], what) for k in keys]  # pyright: ignore[reportPrivateUsage]
+
+
+def run_build_dub_preview(ctx: st.StageContext) -> st.StageOutcome:
+    """Place every ok take at its utterance start on a 48 kHz mono track as long as the source
+    audio (no fit: M5) and write ``dub_report.json`` (ADR 0006 §7)."""
+    path = ctx.inputs.get("utterances")
+    if path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ausentes")
+    doc = st._read_model(UtterancesDoc, path, "utterances")  # pyright: ignore[reportPrivateUsage]
+    units = [u for d in _batch_docs(ctx, "dub", DubDoc, "adaptação") for u in d.units]
+    takes = [k for d in _batch_docs(ctx, "takes", TakesDoc, "takes") for k in d.takes]
+    expected = {u.id for u in doc.utterances}
+    if {k.id for k in takes} != expected or {u.id for u in units} != expected:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "lotes de dublagem incompletos")
+    r48 = ctx.work_dir / "r48"
+    r48.mkdir(parents=True, exist_ok=True)
+    clips: list[PlacedClip] = []
+    for k in takes:
+        if k.status != "ok":
+            continue
+        src = Path(k.wav_path)
+        if not src.is_file():
+            msg = f"take ausente no cache ({k.id}): refaça o lote tts com `jobs retry`"
+            raise BabelithError(ErrorCode.INVALID_INPUT, msg)
+        dst = r48 / f"{k.id}.wav"
+        try:
+            extract_audio(src, dst, 0, PREVIEW_SR, 1)
+        except FFmpegError as e:
+            raise BabelithError(
+                ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou no take {k.id}: {e}"
+            ) from e
+        clips.append(PlacedClip(k.id, k.start_ms, dst))
+    wav = ctx.work_dir / "dub_preview.wav"
+    timeline = render_timeline(clips, doc.audio_duration_ms, wav, sample_rate=PREVIEW_SR)
+    report = build_dub_report(doc, units, takes)
+    report.update({"sample_rate": PREVIEW_SR, "overlaps": len(timeline.overlaps),
+                   "truncated": len(timeline.truncated)})  # fmt: skip
+    report_path = ctx.work_dir / "dub_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return st.StageOutcome(
+        [("dub_preview", wav, "dub_preview", "wav"),
+         ("dub_report", report_path, "dub_report", "json")],
+        {"takes": len(clips), "overlaps": len(timeline.overlaps),
+         "tts_failed": report["tts_failed"], "over_window": report["over_window"]},
+    )  # fmt: skip
+
+
 DUB_EXECUTORS: dict[str, st.StageExecutor] = {
     "plan_utterances": run_plan_utterances,
     "adapt": run_adapt,
     "tts": run_tts,
+    "build_dub_preview": run_build_dub_preview,
 }
 DUB_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "plan_utterances": frozenset({"utterances"}),
     "adapt": frozenset({"dub"}),
     "tts": frozenset({"takes"}),
+    "build_dub_preview": frozenset({"dub_preview", "dub_report"}),
 }
 DUB_ALGO_VERSIONS: dict[str, int] = {
     "plan_utterances": UTTER_ALGO_VERSION,
     "adapt": ADAPT_ALGO_VERSION,
     "tts": TTS_ALGO_VERSION,
+    "build_dub_preview": PREVIEW_ALGO_VERSION,
 }

@@ -343,3 +343,105 @@ def test_tts_oom_fails_the_task_cleanly(tmp_path: Path, audio_1min: Path) -> Non
     assert codes and set(codes) == {"OOM"} and tts.state == "failed"
     assert {t.state for t in tasks(ctx, job_id, "adapt")} == {"succeeded"}
     assert dub_units(ctx, job_id)  # earlier artifacts intact
+
+
+# --- preview, report and edits (ADR 0006 §6, §7) --------------------------------------------
+
+
+def preview(ctx: AppContext, job_id: str) -> tuple[Path, dict[str, Any]]:
+    import json
+
+    (t,) = tasks(ctx, job_id, "build_dub_preview")
+    return output(ctx, t, "dub_preview"), json.loads(
+        output(ctx, t, "dub_report").read_text("utf-8")
+    )
+
+
+def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.audio.qa import analyze_wav
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    wav, report = preview(ctx, job_id)
+    s = analyze_wav(wav)
+    assert s.sample_rate == 48_000 and s.channels == 1
+    assert abs(s.duration_ms - utterances(ctx, job_id).audio_duration_ms) <= 50
+    assert s.silence_ratio < 0.95  # takes were placed
+    n = len(utterances(ctx, job_id).utterances)
+    assert report["units"] == n and report["adaptation"]["passthrough"]["count"] == n
+    assert report["tts_failed"] == 0 and report["missing_translation"] == 0
+    with ctx.session() as s2:
+        from babelith.application.jobs import get_job
+
+        assert get_job(s2, job_id).state == "completed"  # only an info issue (voice)
+
+
+def test_tts_failure_puts_the_job_in_review(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, tts={"silent_on": ["sen_00001"]})
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    _, report = preview(ctx, job_id)
+    assert report["tts_failed"] == 1
+    with ctx.session() as s:
+        from babelith.application.jobs import get_job
+
+        assert get_job(s, job_id).state == "needs_review"
+
+
+def synthesized(ctx: AppContext, task: Task) -> int:
+    from babelith.dub.takes import TakesDoc
+
+    return TakesDoc.model_validate_json(output(ctx, task, "takes").read_text("utf-8")).synthesized
+
+
+def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.application.edits import apply_dub_edit
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    target = utterances(ctx, job_id).utterances[2].id
+    with ctx.session() as s:
+        reset = apply_dub_edit(s, ctx.ws, job_id, target, "Fala nova e curta.")
+    edited = next(t for t in tasks(ctx, job_id, "tts") if t.id in reset)
+    assert len(reset) == 3 and edited.state == "pending"
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    edited = next(t for t in tasks(ctx, job_id, "tts") if t.id == edited.id)
+    assert edited.state == "succeeded" and synthesized(ctx, edited) == 1
+    u = next(u for u in dub_units(ctx, job_id) if u.id == target)
+    assert (u.adaptation_status, u.dub_text) == ("manual", "Fala nova e curta.")
+    assert llm_calls(ctx, job_id) == 0
+    k = next(k for k in takes(ctx, job_id) if k.id == target)
+    assert k.dub_text == "Fala nova e curta." and not k.cached
+
+    with ctx.session() as s:  # --reset: back to the automatic text; its take is still cached
+        apply_dub_edit(s, ctx.ws, job_id, target, None)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    edited = next(t for t in tasks(ctx, job_id, "tts") if t.id == edited.id)
+    assert synthesized(ctx, edited) == 0
+    u = next(u for u in dub_units(ctx, job_id) if u.id == target)
+    assert u.adaptation_status == "passthrough"
+
+
+def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.application.edits import apply_dub_edit
+    from babelith.domain.errors import BabelithError
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    with ctx.session() as s, pytest.raises(BabelithError) as e:  # plan not done yet
+        apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "x")
+    assert e.value.details.get("exit") == 5
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    with ctx.session() as s, pytest.raises(BabelithError) as e:
+        apply_dub_edit(s, ctx.ws, job_id, "sen_99999", "x")
+    assert e.value.details.get("exit") is None  # exit 2
+    with ctx.session() as s, pytest.raises(BabelithError):
+        apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "   ")
+    with ctx.session() as s:
+        (t,) = [t for t in job_tasks(s, job_id) if t.stage == "build_dub_preview"]
+        t.state = "running"
+    with ctx.session() as s, pytest.raises(BabelithError) as e:
+        apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "x")
+    assert e.value.details.get("exit") == 5

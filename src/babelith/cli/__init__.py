@@ -60,3 +60,6 @@ app.add_typer(worker_app, name="worker")
 from babelith.cli.voices_cmd import voices_app  # noqa: E402
 
 app.add_typer(voices_app, name="voices")
+from babelith.cli.dub_cmd import dub_app  # noqa: E402
+
+app.add_typer(dub_app, name="dub")

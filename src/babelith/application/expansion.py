@@ -156,7 +156,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
     """Create the ``adapt`` and ``tts`` batch tasks of ``plan_task``'s job (ADR 0006 §1).
 
     Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM) and
-    ``build_dub_preview`` on every ``tts``. Idempotent; another batching is INVALID_OUTPUT.
+    ``build_dub_preview`` on every ``adapt`` and ``tts`` (its report counts both).
+    Idempotent; another batching is INVALID_OUTPUT.
     """
     job = session.get(Job, plan_task.job_id)
     assert job is not None
@@ -187,6 +188,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
     session.flush()
     for a in created["adapt"]:
         session.add(TaskDependency(task_id=a.id, depends_on_task_id=plan_task.id))
+        if preview is not None:
+            session.add(TaskDependency(task_id=preview.id, depends_on_task_id=a.id))
     for t in created["tts"]:
         session.add(TaskDependency(task_id=t.id, depends_on_task_id=plan_task.id))
         for a in created["adapt"]:

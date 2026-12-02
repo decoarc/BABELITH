@@ -51,6 +51,7 @@ class UtterancesDoc(_Doc):
     rate_calibrated: bool
     params: dict[str, Any]
     utterances: list[Utterance]
+    missing_translation: list[str] = []  # unit ids with no translation: no utterance
 
 
 def _snap(start: int, onsets: Sequence[int], search_ms: int) -> int | None:
