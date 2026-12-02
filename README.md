@@ -4,7 +4,7 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 
 - Especificação: `docs/SPEC.md`
 - Estado atual: `docs/STATUS.md`
-- Plano em execução: `docs/superpowers/plans/2026-12-01-m3-traducao-contextual.md`
+- Plano em execução: `docs/superpowers/plans/2026-12-02-m4-dublagem.md`
 
 ## Instalação
 
@@ -43,6 +43,20 @@ Perfis:
 Os pesos precisam estar provisionados no workspace. O glossário vem do perfil; `--glossary ID` escolhe outro e `--glossary none` desativa.
 
 Operação e issues: `docs/runbooks/m2-asr.md` (transcrição) e `docs/runbooks/m3-legendas.md` (tradução e legendas).
+
+## Fluxo (M4: prévia da dublagem PT-BR)
+
+```bash
+uv run babelith voices add minha-voz --audio ref.wav --text "<transcrição>" --consent "minha voz"
+uv run babelith voices calibrate minha-voz      # GPU: rode no seu terminal
+uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode audio --voice minha-voz
+uv run babelith worker run --until-idle
+uv run babelith dub show <job-id>
+uv run babelith dub edit <job-id> <fala> --text "..."   # só essa fala é sintetizada de novo
+uv run babelith export <job-id>                # legendas + <mídia>.pt-BR.dub-preview.wav
+```
+
+A adaptação usa um LLM local (llama.cpp) e o TTS padrão é o OmniVoice. Os pesos do OmniVoice são CC-BY-NC: uso pessoal apenas. A voz do professor nunca é extraída; a referência é sempre uma gravação autorizada. Runbook: `docs/runbooks/m4-dublagem.md`.
 
 ## Desenvolvimento
 

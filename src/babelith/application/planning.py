@@ -2,9 +2,11 @@
 
 M2: extract_audio → plan_chunks → [detect_language] → asr × chunk → merge_transcript.
 M3 (ADR 0005): → segment_sentences → translate × batch → build_subtitles.
-The per-chunk ``asr`` and per-batch ``translate`` tasks do not exist at job creation:
-``plan_chunks`` / ``segment_sentences`` create them when they succeed
-(``application.expansion``).
+M4 (ADR 0006, modes audio/full): → plan_utterances → adapt × batch → tts × batch
+→ build_dub_preview.
+The per-chunk ``asr`` and per-batch ``translate``/``adapt``/``tts`` tasks do not exist at job
+creation: ``plan_chunks`` / ``segment_sentences`` / ``plan_utterances`` create them when they
+succeed (``application.expansion``).
 """
 
 from __future__ import annotations
@@ -24,7 +26,9 @@ from babelith.engines.registry import require_engine
 from babelith.infrastructure.db.models import Job, Task, TaskDependency
 
 CPU_ENGINE = "builtin_cpu"
-PROFILE_STAGES = ("extract_audio", "asr", "translate")  # stages whose engine the profile chooses
+SUBTITLE_STAGES = ("extract_audio", "asr", "translate")
+DUB_STAGES = ("adapt", "tts")
+PROFILE_STAGES = (*SUBTITLE_STAGES, *DUB_STAGES)  # stages whose engine the profile chooses
 
 
 @dataclass(frozen=True)
@@ -53,10 +57,34 @@ PIPELINE_M3: tuple[StageSpec, ...] = (
         "build_subtitles", ("merge_transcript", "segment_sentences"), CPU_ENGINE, "subtitles"
     ),  # fmt: skip
 )
-PIPELINE = PIPELINE_M3
+PIPELINE_M4: tuple[StageSpec, ...] = (
+    *PIPELINE_M3,
+    StageSpec(
+        "plan_utterances",
+        ("extract_audio", "merge_transcript", "segment_sentences"),
+        CPU_ENGINE,
+        "utterances",
+    ),  # fmt: skip
+    StageSpec("adapt", ("plan_utterances",), "adapt", "adapt"),
+    StageSpec("tts", ("plan_utterances",), "tts", "tts"),
+    StageSpec("build_dub_preview", ("plan_utterances",), CPU_ENGINE, None),
+)
+PIPELINE = PIPELINE_M4  # every stage, for lookups; a job plans ``pipeline_for(mode)``
 SPECS = {s.name: s for s in PIPELINE}
 STAGE_ORDER = {s.name: i for i, s in enumerate(PIPELINE)}
-DYNAMIC_STAGES = frozenset({"asr", "translate"})  # created by expansion, not at job creation
+DYNAMIC_STAGES = frozenset({"asr", "translate", "adapt", "tts"})  # created by expansion
+
+
+def is_dub_mode(mode: str) -> bool:
+    return mode != "subtitles"
+
+
+def pipeline_for(mode: str) -> tuple[StageSpec, ...]:
+    return PIPELINE_M4 if is_dub_mode(mode) else PIPELINE_M3
+
+
+def profile_stages(mode: str) -> tuple[str, ...]:
+    return PROFILE_STAGES if is_dub_mode(mode) else SUBTITLE_STAGES
 
 
 def stage_params(snapshot: Mapping[str, Any], stage: str) -> dict[str, Any]:
@@ -69,10 +97,11 @@ def stage_params(snapshot: Mapping[str, Any], stage: str) -> dict[str, Any]:
 
 
 def resolve_engines(
-    profile: Profile, registry: dict[str, EngineDescriptor]
+    profile: Profile, registry: dict[str, EngineDescriptor], mode: str = "subtitles"
 ) -> dict[str, EngineDescriptor]:
+    """Engines of the stages ``mode`` runs: a subtitle job needs no adapt/tts engine."""
     out: dict[str, EngineDescriptor] = {}
-    for stage in PROFILE_STAGES:
+    for stage in profile_stages(mode):
         engine_id = profile.stages.get(stage)
         if engine_id is None:
             raise BabelithError(
@@ -109,8 +138,9 @@ def plan_tasks(
     settings: Settings,
 ) -> list[Task]:
     auto = job.source_locale == "auto"
+    pipeline = pipeline_for(job.mode)
     by_stage: dict[str, Task] = {}
-    for spec in PIPELINE:
+    for spec in pipeline:
         if spec.name in DYNAMIC_STAGES or (spec.only_auto and not auto):
             continue
         state = TaskState.pending if spec.depends_on else TaskState.ready
@@ -119,7 +149,7 @@ def plan_tasks(
         session.add(t)
         by_stage[spec.name] = t
     session.flush()
-    for spec in PIPELINE:
+    for spec in pipeline:
         if spec.name not in by_stage:
             continue
         for dep in spec.depends_on:

@@ -23,6 +23,9 @@ from babelith.asr.transcript import TranscriptDoc, issues_from_transcript
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.states import TaskState
+from babelith.dub.doc import DubDoc, issues_from_dub
+from babelith.dub.takes import TakesDoc, issues_from_takes
+from babelith.dub.utterances import UtterancesDoc
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
     Artifact,
@@ -126,7 +129,7 @@ def expand_batches(
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
     engine = str(snapshot["engines"]["translate"]["engine_id"])
     fixed = _job_tasks_by_stage(session, job.id)
-    subs = fixed.get("build_subtitles")
+    downstream = [fixed[n] for n in ("build_subtitles", "plan_utterances") if n in fixed]
     deps = [fixed[d] for d in SPECS["translate"].depends_on if d in fixed]
     created: list[Task] = []
     for key in wanted:
@@ -138,17 +141,83 @@ def expand_batches(
     for t in created:
         for d in deps:
             session.add(TaskDependency(task_id=t.id, depends_on_task_id=d.id))
-        if subs is not None:
-            session.add(TaskDependency(task_id=subs.id, depends_on_task_id=t.id))
+        for down in downstream:
+            session.add(TaskDependency(task_id=down.id, depends_on_task_id=t.id))
     job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
     session.flush()
     return len(created)
 
 
-def units_per_task(job: Job) -> int:
+def dub_batch_keys(n_utterances: int, per_task: int) -> list[str]:
+    return [batch_unit_key(i) for i in range(-(-n_utterances // max(1, per_task)))]
+
+
+def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per_task: int) -> int:
+    """Create the ``adapt`` and ``tts`` batch tasks of ``plan_task``'s job (ADR 0006 §1).
+
+    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM) and
+    ``build_dub_preview`` on every ``adapt`` and ``tts`` (its report counts both).
+    Idempotent; another batching is INVALID_OUTPUT.
+    """
+    job = session.get(Job, plan_task.job_id)
+    assert job is not None
+    wanted = dub_batch_keys(n_utterances, per_task)
+    existing = {
+        stage: sorted(session.scalars(
+            select(Task.unit_key).where(Task.job_id == job.id, Task.stage == stage)
+        ).all())
+        for stage in ("adapt", "tts")
+    }  # fmt: skip
+    if existing["adapt"] or existing["tts"]:
+        if existing["adapt"] != wanted or existing["tts"] != wanted:
+            raise BabelithError(
+                ErrorCode.INVALID_OUTPUT, "lotes de dublagem diferentes dos já expandidos"
+            )
+        return 0
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
-    params = snapshot.get("profile", {}).get("params", {}).get("translate", {})
+    fixed = _job_tasks_by_stage(session, job.id)
+    preview = fixed.get("build_dub_preview")
+    created: dict[str, list[Task]] = {"adapt": [], "tts": []}
+    for stage in ("adapt", "tts"):
+        engine = str(snapshot["engines"][stage]["engine_id"])
+        for key in wanted:
+            t = new_task(job, stage, engine, key, plan_task.max_attempts, TaskState.pending,
+                         plan_task.priority)  # fmt: skip
+            session.add(t)
+            created[stage].append(t)
+    session.flush()
+    for a in created["adapt"]:
+        session.add(TaskDependency(task_id=a.id, depends_on_task_id=plan_task.id))
+        if preview is not None:
+            session.add(TaskDependency(task_id=preview.id, depends_on_task_id=a.id))
+    for t in created["tts"]:
+        session.add(TaskDependency(task_id=t.id, depends_on_task_id=plan_task.id))
+        for a in created["adapt"]:
+            session.add(TaskDependency(task_id=t.id, depends_on_task_id=a.id))
+        if preview is not None:
+            session.add(TaskDependency(task_id=preview.id, depends_on_task_id=t.id))
+    job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
+    session.flush()
+    return len(wanted) * 2
+
+
+def units_per_task(job: Job, section: str = "translate") -> int:
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    params = snapshot.get("profile", {}).get("params", {}).get(section, {})
     return int(params.get("units_per_task", 40))
+
+
+def load_utterances(session: Session, ws: Workspace, plan_task: Task) -> UtterancesDoc:
+    try:
+        return UtterancesDoc.model_validate_json(
+            _output_path(session, ws, plan_task, "utterances").read_text("utf-8")
+        )
+    except ValidationError as e:
+        msg = f"utterances ilegíveis: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"utterances ilegíveis: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
 
 
 def load_sentences(session: Session, ws: Workspace, sent_task: Task) -> SentencesDoc:
@@ -251,6 +320,82 @@ def sync_subtitle_issues(session: Session, ws: Workspace, task: Task) -> int:
     return 1
 
 
+VOICE_UNIT = "voice"
+
+
+def sync_dub_issues(session: Session, ws: Workspace, task: Task) -> int:
+    """Replace the issues of one adapt batch with those implied by its artifact; the first
+    batch also flags an uncalibrated voice (info, once per job)."""
+    try:
+        doc = DubDoc.model_validate_json(_output_path(session, ws, task, "dub").read_text("utf-8"))
+    except ValidationError as e:
+        msg = f"adaptação ilegível: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"adaptação ilegível: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    job = session.get(Job, task.job_id)
+    assert job is not None
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    threshold = float(
+        snapshot.get("profile", {})
+        .get("params", {})
+        .get("adapt", {})
+        .get("compression_warning", 0.6)
+    )
+    clear_issues(session, task.job_id, f"adapt:{task.unit_key}")
+    specs = issues_from_dub(doc, threshold)
+    for spec in specs:
+        open_issue(session, task.job_id, unit_key=f"adapt:{task.unit_key}", code=spec.code,
+                   severity=spec.severity, message=spec.message, excerpt=spec.excerpt,
+                   start_ms=spec.start_ms, end_ms=spec.end_ms)  # fmt: skip
+    voice: dict[str, Any] = snapshot.get("voice") or {}
+    if doc.batch_ordinal == 0:
+        clear_issues(session, task.job_id, VOICE_UNIT)
+        if not voice.get("calibrated"):
+            msg = (f"voz {voice.get('id')!r} sem ritmo calibrado para esta engine: usando "
+                   f"{voice.get('rate_sps')} sílabas/s provisório "
+                   "(babelith voices calibrate)")  # fmt: skip
+            open_issue(session, task.job_id, unit_key=VOICE_UNIT, code="VOICE_NOT_CALIBRATED",
+                       severity="info", message=msg)  # fmt: skip
+    return len(specs)
+
+
+def sync_take_issues(session: Session, ws: Workspace, task: Task) -> int:
+    """Replace the issues of one tts batch with those implied by its takes artifact."""
+    try:
+        raw = _output_path(session, ws, task, "takes").read_text("utf-8")
+        doc = TakesDoc.model_validate_json(raw)
+    except ValidationError as e:
+        msg = f"takes ilegíveis: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"takes ilegíveis: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    unit = f"tts:{task.unit_key}"
+    clear_issues(session, task.job_id, unit)
+    specs = issues_from_takes(doc)
+    for spec in specs:
+        open_issue(session, task.job_id, unit_key=unit, code=spec.code, severity=spec.severity,
+                   message=spec.message, excerpt=spec.excerpt, start_ms=spec.start_ms,
+                   end_ms=spec.end_ms)  # fmt: skip
+    return len(specs)
+
+
+def tts_takes_intact(session: Session, ws: Workspace, task: Task) -> bool:
+    """Every ``ok`` take of a succeeded tts task still exists on disk (takes live in the
+    cache, which the user may delete). Not a tts task or no output → True/False as usual."""
+    if task.stage != "tts":
+        return True
+    try:
+        doc = TakesDoc.model_validate_json(
+            _output_path(session, ws, task, "takes").read_text("utf-8")
+        )
+    except (BabelithError, OSError, ValueError, ValidationError):
+        return False
+    return all(Path(k.wav_path).is_file() for k in doc.takes if k.status == "ok")
+
+
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
     """Hook run in the transaction that marks ``task`` succeeded (commit or cache hit)."""
     if task.stage == "plan_chunks":
@@ -265,3 +410,12 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         sync_unit_issues(session, ws, task)
     elif task.stage == "build_subtitles":
         sync_subtitle_issues(session, ws, task)
+    elif task.stage == "adapt":
+        sync_dub_issues(session, ws, task)
+    elif task.stage == "tts":
+        sync_take_issues(session, ws, task)
+    elif task.stage == "plan_utterances":
+        job = session.get(Job, task.job_id)
+        assert job is not None
+        doc = load_utterances(session, ws, task)
+        expand_dub_batches(session, task, len(doc.utterances), units_per_task(job, "utterances"))

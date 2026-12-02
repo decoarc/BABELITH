@@ -198,3 +198,18 @@ class ReviewIssue(Base):
     resolution: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String)
     updated_at: Mapped[str] = mapped_column(String)
+
+
+class UnitEdit(Base):
+    """A person's edit of one unit (ADR 0006 §6): never overwritten by automatic reprocessing.
+
+    Holds lesson text: DB only, never in logs or events."""
+
+    __tablename__ = "unit_edit"
+    __table_args__ = (UniqueConstraint("job_id", "unit_id", "field"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(_fk("job.id"))
+    unit_id: Mapped[str] = mapped_column(String)
+    field: Mapped[str] = mapped_column(String)
+    text: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[str] = mapped_column(String)

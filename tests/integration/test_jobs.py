@@ -276,3 +276,78 @@ def test_balanced_requires_hy_mt2_weights(
         create_job(db_session, _req(m.id, profile="balanced"), PROFILES, registry, Settings(),
                    models_root=_weights(tmp_path, hy=None))  # fmt: skip
     assert e.value.code is ErrorCode.MODEL_NOT_INSTALLED
+
+
+def _dub_req(media_id: str, mode: JobMode = JobMode.full, **kw: Any) -> JobRequest:
+    return JobRequest(media_id, "en", "pt-BR", mode, "fake", None, **kw)
+
+
+def test_dub_mode_plans_m4_static_stages(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _dub_req(m.id))
+    stages = [t.stage for t in job_tasks(db_session, job.id)]
+    assert stages == [
+        "extract_audio", "plan_chunks", "merge_transcript", "segment_sentences",
+        "build_subtitles", "plan_utterances", "build_dub_preview",
+    ]  # fmt: skip
+    assert "adapt" not in stages and "tts" not in stages  # expanded later
+    snap = json.loads(job.profile_snapshot_json)
+    assert snap["engines"]["adapt"]["engine_id"] == "fake_adapt"
+    assert snap["engines"]["tts"]["engine_id"] == "fake_tts"
+    assert snap["voice"] == {
+        "id": "none", "reference_sha256": None, "rate_sps": 5.5, "calibrated": False,
+    }  # fmt: skip
+    assert snap["adaptation"] == {"enabled": True}
+
+
+def test_subtitle_mode_needs_no_dub_engines(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _dub_req(m.id, JobMode.subtitles))
+    snap = json.loads(job.profile_snapshot_json)
+    assert "adapt" not in snap["engines"] and "tts" not in snap["engines"]
+    assert snap.get("voice") is None
+    assert "plan_utterances" not in [t.stage for t in job_tasks(db_session, job.id)]
+
+
+def test_dub_job_unknown_voice_is_exit2(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    m = make_media(db_session)
+    with pytest.raises(BabelithError) as e:
+        create_job(db_session, _dub_req(m.id, voice_id="sumida"), PROFILES, registry,
+                   Settings(), voices_dir=tmp_path)  # fmt: skip
+    assert e.value.code is ErrorCode.INVALID_INPUT and "sumida" in e.value.message
+
+
+def test_dub_job_with_voice_and_no_adaptation(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    from babelith.voices.profile import add_voice, save_rate
+
+    wav = tmp_path / "ref.wav"
+    wav.write_bytes(b"RIFF fake")
+    v = add_voice(tmp_path / "voices", "eu", wav, "texto", "minha voz")
+    save_rate(tmp_path / "voices", "eu", "fake_tts", 6.1, 0.2, 20)
+    m = make_media(db_session)
+    req = _dub_req(m.id, JobMode.audio, voice_id="eu", adaptation_enabled=False)
+    job, _ = create_job(db_session, req, PROFILES, registry, Settings(),
+                        voices_dir=tmp_path / "voices")  # fmt: skip
+    snap = json.loads(job.profile_snapshot_json)
+    assert snap["voice"] == {
+        "id": "eu", "reference_sha256": v.reference_sha256, "rate_sps": 6.1, "calibrated": True,
+    }  # fmt: skip
+    assert snap["adaptation"] == {"enabled": False}
+
+
+def test_none_voice_refused_for_engine_without_builtin_voice(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    from babelith.application.jobs import resolve_voice
+
+    with pytest.raises(BabelithError) as e:
+        resolve_voice("none", registry["omnivoice"], None)
+    assert e.value.code is ErrorCode.INVALID_INPUT

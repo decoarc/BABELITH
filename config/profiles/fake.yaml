@@ -5,6 +5,8 @@ stages:
   extract_audio: ffmpeg
   asr: fake_asr
   translate: fake_mt
+  adapt: fake_adapt
+  tts: fake_tts
 params:
   chunking:
     target_ms: 300000
@@ -34,3 +36,24 @@ params:
     extend_ms: 1000
   glossary:
     id: digital-painting-en-zh-ptbr
+  utterances:
+    vad_search_ms: 300
+    lead_ms: 300
+    safety_margin: 0.95
+    units_per_task: 40
+  adapt:
+    model: fake
+    prompt: adaptation_v2
+    temperature: 0.2
+    seed: 1234
+    max_retries: 2
+    tolerance: 1.05
+    compression_warning: 0.6
+    ctx: 8192
+    n_gpu_layers: 99
+  tts:
+    model: fake
+    voice: none
+    seed: 1234
+    max_retries: 2
+    max_silence_ratio: 0.5

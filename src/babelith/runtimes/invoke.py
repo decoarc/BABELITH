@@ -62,6 +62,7 @@ def build_runtime_env(workspace: Path, base_env: Mapping[str, str]) -> dict[str,
             "TRANSFORMERS_OFFLINE": "1",
             "PYTHONUTF8": "1",
             "PYTHONIOENCODING": "utf-8",
+            "BABELITH_LOG_DIR": str(workspace / "logs" / "runtimes"),
         }
     )
     return env

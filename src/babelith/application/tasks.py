@@ -19,7 +19,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
-from babelith.application.expansion import after_success
+from babelith.application.expansion import after_success, tts_takes_intact
 from babelith.application.issues import has_open_blockers, has_open_warnings
 from babelith.config.settings import ExecutionSettings
 from babelith.domain.errors import ErrorCode, is_retryable
@@ -370,6 +370,8 @@ def try_cache_hit(
             continue
         if not required_roles <= {o.role for o, _ in arts}:
             continue
+        if not tts_takes_intact(session, ws, donor):  # its WAVs were deleted from the cache
+            continue
         owned = _still_owned(session, claim)
         if owned is None:
             _abandon(session, claim)
@@ -421,6 +423,21 @@ def _invalidate(session: Session, tasks: Iterable[Task]) -> None:
         _clear_outputs(session, t)
         if t.state in (TaskState.succeeded, TaskState.ready, TaskState.retry_wait):
             _set_task(t, TaskState.pending)
+
+
+def reset_tasks(session: Session, tasks: Iterable[Task]) -> None:
+    """Back to ``pending`` with no outputs, no fingerprint and a fresh attempt budget (a user
+    edit invalidated them, ADR 0006 §6). Never called on a running task."""
+    now = utcnow_iso()
+    for t in tasks:
+        if t.state == TaskState.running:
+            raise ValueError(f"task em execução: {t.id}")
+        _clear_outputs(session, t)
+        t.attempt_count = 0
+        t.available_at = now
+        t.last_error_code = t.last_error = None
+        _set_task(t, TaskState.pending)
+    session.flush()
 
 
 def recover(session: Session, ws: Workspace, worker_session_id: str) -> RecoveryReport:

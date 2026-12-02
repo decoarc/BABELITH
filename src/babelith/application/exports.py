@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
 import unicodedata
 from pathlib import Path
 
@@ -16,9 +17,17 @@ from sqlalchemy.orm import Session
 
 from babelith.application.issues import list_issues
 from babelith.application.jobs import JobConflict, get_job, job_tasks
+from babelith.application.planning import is_dub_mode
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.infrastructure.artifacts import artifact_path
-from babelith.infrastructure.db.models import Artifact, Course, MediaAsset, Task, TaskOutput
+from babelith.infrastructure.db.models import (
+    Artifact,
+    Course,
+    Job,
+    MediaAsset,
+    Task,
+    TaskOutput,
+)
 from babelith.infrastructure.workspace import Workspace, safe_join
 
 SUPPORTED_FORMATS = ("srt", "vtt", "all")
@@ -43,9 +52,9 @@ def task_output(session: Session, ws: Workspace, task: Task, role: str) -> Path 
     return artifact_path(ws, art) if art is not None else None
 
 
-def write_group(directory: Path, stem: str, items: list[tuple[str, bytes]]) -> list[Path]:
+def write_group(directory: Path, stem: str, items: list[tuple[str, bytes | Path]]) -> list[Path]:
     """Create every ``<stem>[-N]<suffix>`` with the same, smallest free N; never overwrites
-    (exclusive create)."""
+    (exclusive create). A ``Path`` item is streamed (large WAVs never sit in memory)."""
     directory.mkdir(parents=True, exist_ok=True)
     for n in range(1, 1000):
         base = stem if n == 1 else f"{stem}-{n}"
@@ -56,9 +65,15 @@ def write_group(directory: Path, stem: str, items: list[tuple[str, bytes]]) -> l
         try:
             for path, (_, data) in zip(paths, items, strict=True):
                 with path.open("xb") as f:
-                    f.write(data)
-                written.append(path)
+                    written.append(path)
+                    if isinstance(data, Path):
+                        with data.open("rb") as src:
+                            shutil.copyfileobj(src, f, 1024 * 1024)
+                    else:
+                        f.write(data)
         except FileExistsError:  # created meanwhile by someone else: try the next N
+            for w in written:
+                w.unlink(missing_ok=True)
             continue
         return written
     raise BabelithError(ErrorCode.INVALID_INPUT, f"exports demais com o nome {stem} em {directory}")
@@ -82,7 +97,7 @@ def export_job(session: Session, ws: Workspace, job_id: str, fmt: str = "all") -
             raise OSError("relatório ausente")
         report = json.loads(report_path.read_text("utf-8"))
         locales = {"source": str(report["source_locale"]), "target": str(report["target_locale"])}
-        items: list[tuple[str, bytes]] = []
+        items: list[tuple[str, bytes | Path]] = []
         for role, side, ext in roles:
             path = task_output(session, ws, subs, role)
             if path is None:
@@ -94,6 +109,9 @@ def export_job(session: Session, ws: Workspace, job_id: str, fmt: str = "all") -
     except (OSError, ValueError, KeyError) as e:
         msg = f"legendas ilegíveis: {type(e).__name__}"
         raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    preview = dub_preview_path(session, ws, job)
+    if preview is not None:
+        items.append((f".{locales['target']}.dub-preview.wav", preview))
     media = session.get(MediaAsset, job.media_id)
     assert media is not None
     course = session.get(Course, media.course_id) if media.course_id else None
@@ -104,6 +122,17 @@ def export_job(session: Session, ws: Workspace, job_id: str, fmt: str = "all") -
         stem, slugify(locales["target"], "und"), f"r{job.revision}",
     )  # fmt: skip
     return write_group(directory, stem, items)
+
+
+def dub_preview_path(session: Session, ws: Workspace, job: Job) -> Path | None:
+    """The dub preview WAV of a dubbing job once ``build_dub_preview`` succeeded (else None)."""
+    if not is_dub_mode(job.mode):
+        return None
+    prev = next((t for t in job_tasks(session, job.id) if t.stage == "build_dub_preview"), None)
+    if prev is None or prev.state != "succeeded":
+        return None
+    path = task_output(session, ws, prev, "dub_preview")
+    return path if path is not None and path.is_file() else None
 
 
 def missing_units(session: Session, job_id: str) -> int:

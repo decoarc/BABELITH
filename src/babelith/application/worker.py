@@ -23,6 +23,8 @@ from sqlalchemy.exc import OperationalError
 
 from babelith.application import stages as stages_mod
 from babelith.application.context import AppContext
+from babelith.application.dub_stages import EDITS_PARAM
+from babelith.application.edits import batch_edits
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
 from babelith.application.planning import stage_params
@@ -288,7 +290,8 @@ class Worker:
                 model_path=str(path) if path is not None else "", model_id=spec.model_id,
                 model_revision=spec.model_revision,
                 compute_type=params.get("compute_type"), device=params.get("device"),
-                quantization=params.get("quantization"),
+                quantization=params.get("quantization"), ctx=params.get("ctx"),
+                n_gpu_layers=params.get("n_gpu_layers"),
             )  # fmt: skip
         return payload
 
@@ -382,6 +385,16 @@ class Worker:
                 hashes["algo"] = algo
             if task.stage in ("translate", "build_subtitles"):
                 hashes["target"] = job.target_locale
+            if task.stage in ("plan_utterances", "adapt", "tts"):
+                voice: dict[str, Any] = snap.get("voice") or {}
+                hashes["voice"] = f"{voice.get('reference_sha256')}@{voice.get('rate_sps')}"
+                hashes["target"] = job.target_locale
+            if task.stage in ("adapt", "tts"):
+                hashes["unit"] = task.unit_key
+            if task.stage == "adapt":
+                glossary = snap.get("glossary")
+                hashes["glossary"] = str(glossary["content_hash"]) if glossary else "none"
+                params[EDITS_PARAM] = batch_edits(s, job, task, ins)
             if task.stage == "translate":
                 hashes["unit"] = task.unit_key
                 hashes["target"] = job.target_locale

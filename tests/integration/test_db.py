@@ -146,3 +146,18 @@ def test_downgrade_0002_to_0001_drops_new_tables(tmp_path: Path) -> None:
         names = set(inspect(c).get_table_names())
     eng.dispose()
     assert "chunk" not in names and "review_issue" not in names and "job" in names
+
+
+def test_unit_edit_table_upgrade_and_downgrade(tmp_path: Path) -> None:
+    db = tmp_path / "e.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert "unit_edit" in set(inspect(c).get_table_names())
+    eng.dispose()
+    downgrade(db, "0002")
+    eng = make_engine(db)
+    with eng.connect() as c:
+        names = set(inspect(c).get_table_names())
+    eng.dispose()
+    assert "unit_edit" not in names and "review_issue" in names
