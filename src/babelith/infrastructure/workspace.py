@@ -92,6 +92,10 @@ class Workspace:
         return self.root / "exports"
 
     @property
+    def cache_dir(self) -> Path:
+        return self.root / "cache"
+
+    @property
     def voices_dir(self) -> Path:
         return self.root / "voices"
 
@@ -111,6 +115,6 @@ class Workspace:
     def open(cls, root: Path | None = None) -> Workspace:
         ws = cls(Path(root) if root is not None else default_workspace(os.environ))
         for d in (ws.db_path.parent, ws.artifacts_dir, ws.jobs_dir, ws.tmp_dir, ws.logs_dir,
-                  ws.exports_dir, ws.voices_dir, ws.models_dir):  # fmt: skip
+                  ws.exports_dir, ws.voices_dir, ws.models_dir, ws.cache_dir):  # fmt: skip
             d.mkdir(parents=True, exist_ok=True)
         return ws

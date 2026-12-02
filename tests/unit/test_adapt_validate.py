@@ -64,3 +64,8 @@ def test_shifted_ids_rejected() -> None:
 def test_duplicated_id_counts_as_missing() -> None:
     got, missing = validate_ids(["u1", "u2"], [("u1", "a"), ("u1", "x"), ("u2", "b")])
     assert got == {"u2": "b"} and missing == {"u1"}
+
+
+def test_digits_only_text_is_not_wrong_language() -> None:
+    v = validate_adaptation("São 30 pixels.", "30.", [], BIG, RATE)
+    assert "WRONG_LANGUAGE" not in v.reasons

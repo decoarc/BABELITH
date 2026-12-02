@@ -108,3 +108,18 @@ def plan_utterances(
             translated_text=text, estimated_ms=estimate_ms(text, rate),
         ))  # fmt: skip
     return out
+
+
+def dub_batch(doc: UtterancesDoc, ordinal: int, per_task: int) -> list[Utterance]:
+    """Utterances of batch ``ordinal`` (``adapt``/``tts`` tasks share the batching)."""
+    per = max(1, per_task)
+    return doc.utterances[ordinal * per : (ordinal + 1) * per]
+
+
+def neighbours(
+    doc: UtterancesDoc, uid: str, before: int = 2, after: int = 1
+) -> tuple[list[str], list[str]]:
+    ids = [u.id for u in doc.utterances]
+    i = ids.index(uid)
+    texts = [u.translated_text for u in doc.utterances]
+    return texts[max(0, i - before) : i], texts[i + 1 : i + 1 + after]

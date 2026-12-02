@@ -2,8 +2,8 @@
 
 Launcher ``core``: runs on the core interpreter, so it reuses the core's PT-BR syllable counter
 and prompt hash. Deterministic and valid by default: drops filler words, then drops plain words
-from the end until the text fits ``target_syllables``; numbers, negations and glossary terms are
-never dropped. Per-unit injections, lists of unit ids:
+from the end until the text fits ``target_syllables``; the first word, numbers, negations and
+glossary terms are never dropped. Per-unit injections, lists of unit ids:
 
 - ``drop_number_on``: digits removed;  ``drop_negation_on``: negations removed;
 - ``empty_on``: empty text;  ``shift_ids_on``: answered under another id;
@@ -83,7 +83,7 @@ class FakeAdapt(FakeASR):
 
         target = int(u["target_syllables"])
         while count_syllables_pt(" ".join(words)) > target:
-            drop = next((i for i in range(len(words) - 1, -1, -1) if not protected(words[i])), None)
+            drop = next((i for i in range(len(words) - 1, 0, -1) if not protected(words[i])), None)
             if drop is None or len(words) <= 1:
                 break
             del words[drop]

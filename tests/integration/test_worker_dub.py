@@ -27,7 +27,7 @@ def make_ctx(
     upt: int = 2,
 ) -> AppContext:  # fmt: skip
     d = tmp / "profiles"
-    d.mkdir(exist_ok=True)
+    d.mkdir(parents=True, exist_ok=True)
     prof = yaml.safe_load((REPO / "config" / "profiles" / "fake.yaml").read_text("utf-8"))
     prof["params"]["utterances"]["units_per_task"] = upt
     prof["params"]["adapt"]["behavior"] = adapt or {}
@@ -95,3 +95,135 @@ def test_plan_expands_adapt_and_tts(tmp_path: Path, audio_1min: Path) -> None:
     (plan,) = tasks(ctx, job_id, "plan_utterances")
     assert {t.id for t in tasks(ctx, job_id, "translate")} <= deps_of(ctx, plan)
     assert plan.state == "succeeded" and plan.fingerprint
+
+
+def set_params(ctx: AppContext, section: str, **values: Any) -> None:
+    path = ctx.profiles_dir / "fake.yaml"
+    prof = yaml.safe_load(path.read_text("utf-8"))
+    prof["params"][section].update(values)
+    path.write_text(yaml.safe_dump(prof, allow_unicode=True), "utf-8")
+
+
+def dub_units(ctx: AppContext, job_id: str) -> list[Any]:
+    from babelith.dub.doc import DubDoc
+
+    out: list[Any] = []
+    for t in tasks(ctx, job_id, "adapt"):
+        out += DubDoc.model_validate_json(output(ctx, t, "dub").read_text("utf-8")).units
+    return out
+
+
+def llm_calls(ctx: AppContext, job_id: str) -> int:
+    from babelith.dub.doc import DubDoc
+
+    return sum(DubDoc.model_validate_json(output(ctx, t, "dub").read_text("utf-8")).llm_calls
+               for t in tasks(ctx, job_id, "adapt"))  # fmt: skip
+
+
+def issue_codes(ctx: AppContext, job_id: str) -> list[tuple[str, str]]:
+    from babelith.application.issues import list_issues
+
+    with ctx.session() as s:
+        return sorted((i.code, i.severity) for i in list_issues(s, job_id)
+                      if i.code.startswith(("ADAPTATION", "VOICE")))  # fmt: skip
+
+
+def test_all_passthrough_never_calls_the_llm(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    units = dub_units(ctx, job_id)
+    assert units and {u.adaptation_status for u in units} == {"passthrough"}
+    assert all(u.dub_text == u.translated_text for u in units)
+    assert llm_calls(ctx, job_id) == 0
+    assert {t.state for t in tasks(ctx, job_id, "adapt")} == {"succeeded"}
+    assert issue_codes(ctx, job_id) == [("VOICE_NOT_CALIBRATED", "info")]
+
+
+def test_over_budget_units_are_adapted(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    set_params(ctx, "utterances", safety_margin=0.001)  # every budget a few ms
+    set_params(ctx, "adapt", tolerance=1e9)  # ... but any shortened text is accepted
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    units = dub_units(ctx, job_id)
+    assert {u.adaptation_status for u in units} == {"adapted"}
+    assert all(u.attempts == 1 and u.dub_text != u.translated_text for u in units)
+    assert llm_calls(ctx, job_id) == len(tasks(ctx, job_id, "adapt"))  # one request per batch
+
+
+def test_retry_then_ok_and_persistent_failure(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, adapt={"empty_on": ["sen_00001"], "fail_attempts": 1})
+    set_params(ctx, "utterances", safety_margin=0.001)
+    set_params(ctx, "adapt", tolerance=1e9)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    u1 = next(u for u in dub_units(ctx, job_id) if u.id == "sen_00001")
+    assert u1.adaptation_status == "adapted" and u1.attempts == 2
+    assert all(c[0] != "ADAPTATION_FAILED" for c in issue_codes(ctx, job_id))
+
+    ctx2 = make_ctx(tmp_path / "b", adapt={"empty_on": ["sen_00001"]})
+    set_params(ctx2, "utterances", safety_margin=0.001)
+    set_params(ctx2, "adapt", tolerance=1e9)
+    job2 = create(ctx2, audio_1min)
+    Worker(ctx2, poll_s=0.1).run(until_idle=True)
+    u1 = next(u for u in dub_units(ctx2, job2) if u.id == "sen_00001")
+    assert u1.adaptation_status == "failed_validation" and u1.attempts == 3
+    assert u1.dub_text == u1.translated_text and "EMPTY" in u1.reasons
+    assert ("ADAPTATION_FAILED", "warning") in issue_codes(ctx2, job2)
+
+
+def test_no_adaptation_is_disabled_without_llm(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    set_params(ctx, "utterances", safety_margin=0.001)
+    job_id = create(ctx, audio_1min, adaptation_enabled=False)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    units = dub_units(ctx, job_id)
+    assert {u.adaptation_status for u in units} == {"disabled"} and llm_calls(ctx, job_id) == 0
+
+
+def test_manual_edit_is_kept(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.domain.ids import utcnow_iso
+    from babelith.infrastructure.db.models import UnitEdit
+
+    ctx = make_ctx(tmp_path)
+    job_id = create(ctx, audio_1min)
+    with ctx.session() as s:
+        s.add(UnitEdit(job_id=job_id, unit_id="sen_00002", field="dub_text",
+                       text="Fala editada à mão.", created_at=utcnow_iso()))  # fmt: skip
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    u = next(u for u in dub_units(ctx, job_id) if u.id == "sen_00002")
+    assert (u.adaptation_status, u.dub_text) == ("manual", "Fala editada à mão.")
+
+
+def test_rate_change_changes_adapt_fingerprint(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.voices.profile import add_voice, save_rate
+
+    ctx = make_ctx(tmp_path)
+    wav = tmp_path / "ref.wav"
+    wav.write_bytes(b"RIFF fake")
+    add_voice(ctx.ws.voices_dir, "eu", wav, "texto", "minha voz")
+    save_rate(ctx.ws.voices_dir, "eu", "fake_tts", 7.0, 0.1, 20)
+    a = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    b = create(ctx, audio_1min, voice_id="eu")
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    fa, fb = (tasks(ctx, j, "adapt")[0].fingerprint for j in (a, b))
+    assert fa and fb and fa != fb
+    assert utterances(ctx, b).rate_sps == 7.0 and utterances(ctx, b).rate_calibrated
+
+
+def test_no_lesson_text_in_events(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.infrastructure.db.models import JobEvent
+
+    ctx = make_ctx(tmp_path)
+    set_params(ctx, "utterances", safety_margin=0.001)
+    set_params(ctx, "adapt", tolerance=1e9)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    texts = [u.dub_text for u in dub_units(ctx, job_id)] + [
+        u.translated_text for u in dub_units(ctx, job_id)
+    ]
+    with ctx.session() as s:
+        payloads = [e.payload_json for e in s.scalars(select(JobEvent))]
+    assert texts and not any(t in p for t in texts for p in payloads)

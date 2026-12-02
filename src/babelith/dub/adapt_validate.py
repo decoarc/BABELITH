@@ -35,7 +35,7 @@ def _is_portuguese_script(text: str) -> bool:
         return False
     letters = _LETTER.findall(text)
     if not letters:
-        return False
+        return True  # digits and punctuation only: nothing to judge (and nothing CJK)
     latin = sum(1 for c in letters if ord(c) < 0x250)  # Basic Latin + Latin-1 + Extended-A/B
     return latin / len(letters) >= 0.9
 

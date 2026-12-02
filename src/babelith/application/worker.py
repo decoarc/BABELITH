@@ -23,6 +23,8 @@ from sqlalchemy.exc import OperationalError
 
 from babelith.application import stages as stages_mod
 from babelith.application.context import AppContext
+from babelith.application.dub_stages import EDITS_PARAM
+from babelith.application.edits import batch_edits
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
 from babelith.application.planning import stage_params
@@ -388,6 +390,10 @@ class Worker:
                 hashes["target"] = job.target_locale
             if task.stage in ("adapt", "tts"):
                 hashes["unit"] = task.unit_key
+            if task.stage == "adapt":
+                glossary = snap.get("glossary")
+                hashes["glossary"] = str(glossary["content_hash"]) if glossary else "none"
+                params[EDITS_PARAM] = batch_edits(s, job, task, ins)
             if task.stage == "translate":
                 hashes["unit"] = task.unit_key
                 hashes["target"] = job.target_locale
