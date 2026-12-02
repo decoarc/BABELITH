@@ -290,7 +290,8 @@ class Worker:
                 model_path=str(path) if path is not None else "", model_id=spec.model_id,
                 model_revision=spec.model_revision,
                 compute_type=params.get("compute_type"), device=params.get("device"),
-                quantization=params.get("quantization"),
+                quantization=params.get("quantization"), ctx=params.get("ctx"),
+                n_gpu_layers=params.get("n_gpu_layers"),
             )  # fmt: skip
         return payload
 
