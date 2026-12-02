@@ -109,3 +109,106 @@ engines:
         dir: hy-mt2-1.8b
         marker: config.json
         license_status: ok
+  fake_adapt:
+    engine_id: fake_adapt
+    engine_version: "1"
+    model_id: fake
+    model_revision: "0"
+    kind: runtime
+    stage: adapt
+    gpu: false
+    runtime: fake
+    entry: fake_adapt.py
+    launcher: core
+    languages: [pt]
+    capabilities: [adapt]
+    license_status: ok
+    status: validated
+    models:
+      fake: {model_id: fake, model_revision: "0", dir: "", license_status: ok}
+  llama_adapt:
+    engine_id: llama_adapt
+    engine_version: "b12847"
+    kind: runtime
+    stage: adapt
+    gpu: true
+    device: cuda
+    runtime: llama_adapt
+    entry: llama_engine.py
+    launcher: core
+    languages: [pt]
+    capabilities: [adapt]
+    license_status: ok
+    status: validated
+    models:
+      qwen3.5-9b-q4km:
+        model_id: qwen3.5-9b-q4km
+        model_revision: 3885219b6810b007914f3a7950a8d1b469d598a5
+        dir: gguf/qwen3.5-9b-q4km
+        marker: Qwen3.5-9B-Q4_K_M.gguf
+        license_status: ok
+      qwen3.5-4b-q8:
+        model_id: qwen3.5-4b-q8
+        model_revision: e87f176479d0855a907a41277aca2f8ee7a09523
+        dir: gguf/qwen3.5-4b-q8
+        marker: Qwen3.5-4B-Q8_0.gguf
+        license_status: ok
+  fake_tts:
+    engine_id: fake_tts
+    engine_version: "1"
+    model_id: fake
+    model_revision: "0"
+    kind: runtime
+    stage: tts
+    gpu: false
+    runtime: fake
+    entry: fake_tts.py
+    launcher: core
+    languages: [pt]
+    capabilities: [tts, duration_control, builtin_voice]
+    license_status: ok
+    status: validated
+    models:
+      fake: {model_id: fake, model_revision: "0", dir: "", license_status: ok}
+  omnivoice:
+    engine_id: omnivoice
+    engine_version: "1"
+    kind: runtime
+    stage: tts
+    gpu: true
+    device: cuda
+    runtime: omnivoice
+    entry: omni_engine.py
+    launcher: uv
+    languages: [pt]
+    capabilities: [tts, duration_control, voice_clone]
+    license_status: non_commercial  # pesos CC-BY-NC: só uso pessoal
+    status: validated
+    models:
+      omnivoice:
+        model_id: omnivoice
+        model_revision: 3fc979d1cd72492cd679c5ac2611e0d7ac047ba1
+        dir: omnivoice
+        marker: model.safetensors
+        license_status: non_commercial
+  qwen3_tts:
+    engine_id: qwen3_tts
+    engine_version: "1"
+    kind: runtime
+    stage: tts
+    gpu: true
+    device: cuda
+    runtime: qwen3_tts
+    entry: qwen_tts_engine.py
+    launcher: uv
+    languages: [pt]
+    capabilities: [tts, voice_clone]
+    license_status: ok
+    status: validated
+    models:
+      qwen3-tts-1.7b-base:
+        model_id: qwen3-tts-1.7b-base
+        model_revision: fd4b254389122332181a7c3db7f27e918eec64e3
+        dir: qwen3-tts-1.7b-base
+        marker: model.safetensors
+        license_status: ok

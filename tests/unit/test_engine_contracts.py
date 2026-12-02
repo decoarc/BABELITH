@@ -62,3 +62,38 @@ def test_tts_request_target_optional() -> None:
         output_path="o.wav",
     )  # fmt: skip
     assert r.target_ms is None
+
+
+def test_dub_batch_contracts_roundtrip() -> None:
+    from babelith.engines.contracts import (
+        AdaptBatchRequest,
+        AdaptBatchResult,
+        TTSBatchRequest,
+        TTSBatchResult,
+    )
+
+    req = AdaptBatchRequest.model_validate({
+        "schema_version": 1, "kind": "adapt", "target_locale": "pt-BR", "attempt": 0,
+        "params": {}, "output_path": "o.json",
+        "units": [{"id": "u1", "source_text": "s", "translated_text": "t", "target_syllables": 9}],
+    })  # fmt: skip
+    assert req.units[0].reasons == [] and req.units[0].glossary_terms == []
+    res = AdaptBatchResult.model_validate({
+        "schema_version": 1, "engine_id": "e", "model_id": "m", "model_revision": "r",
+        "prompt_hash": "h", "load_s": 0, "infer_s": 0, "units": [{"id": "u1", "dub_text": "d"}],
+    })  # fmt: skip
+    assert res.structure_error is None and res.calls == 0
+    tts = TTSBatchRequest.model_validate({
+        "schema_version": 1, "kind": "tts", "locale": "pt-BR", "seed": 1, "attempt": 0,
+        "params": {}, "out_dir": "d", "output_path": "o.json",
+        "voice": {"id": "none", "reference_wav": None, "reference_text": None,
+                  "reference_sha256": None},
+        "items": [{"id": "u1", "text": "olá"}],
+    })  # fmt: skip
+    assert tts.items[0].target_ms is None
+    out = TTSBatchResult.model_validate({
+        "schema_version": 1, "engine_id": "e", "model_id": "m", "model_revision": "r",
+        "supports_duration_control": True, "load_s": 0, "infer_s": 0,
+        "items": [{"id": "u1", "wav_path": "u1.wav", "sample_rate": 24000}],
+    })  # fmt: skip
+    assert out.synthesized == 0 and out.warnings == []

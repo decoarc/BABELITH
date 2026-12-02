@@ -187,6 +187,92 @@ class TTSResult(_Contract):
     duration_ms: int
 
 
+class AdaptItemIn(_Contract):
+    """One utterance whose translation does not fit its budget (spec §5.5.1)."""
+
+    id: str
+    source_text: str
+    translated_text: str
+    target_syllables: int
+    glossary_terms: list[str] = []
+    context_before: list[str] = []
+    context_after: list[str] = []
+    reasons: list[str] = []  # validation failures of the previous attempt
+
+
+class AdaptBatchRequest(_Contract):
+    schema_version: Literal[1]
+    kind: Literal["adapt"]
+    target_locale: str
+    units: list[AdaptItemIn]
+    params: dict[str, Any]
+    attempt: int
+    output_path: str
+
+
+class AdaptedUnit(_Contract):
+    id: str
+    dub_text: str
+
+
+class AdaptBatchResult(_Contract):
+    schema_version: Literal[1]
+    engine_id: str
+    model_id: str
+    model_revision: str
+    prompt_hash: str
+    load_s: float
+    infer_s: float
+    units: list[AdaptedUnit]
+    structure_error: str | None = None
+    calls: int = 0
+
+
+class TTSVoice(_Contract):
+    id: str
+    reference_wav: str | None
+    reference_text: str | None
+    reference_sha256: str | None
+
+
+class TTSItemIn(_Contract):
+    id: str
+    text: str
+    target_ms: int | None = None
+
+
+class TTSBatchRequest(_Contract):
+    schema_version: Literal[1]
+    kind: Literal["tts"]
+    locale: str
+    items: list[TTSItemIn]
+    voice: TTSVoice
+    seed: int
+    attempt: int
+    params: dict[str, Any]
+    out_dir: str
+    output_path: str
+
+
+class TTSTake(_Contract):
+    id: str
+    wav_path: str
+    sample_rate: int
+
+
+class TTSBatchResult(_Contract):
+    schema_version: Literal[1]
+    engine_id: str
+    model_id: str
+    model_revision: str
+    supports_duration_control: bool
+    load_s: float
+    infer_s: float
+    items: list[TTSTake]
+    warnings: list[str] = []
+    synthesized: int = 0
+
+
 class ASREngine(Protocol):
     def transcribe(self, request: ASRChunkRequest) -> ASRResponse: ...
 

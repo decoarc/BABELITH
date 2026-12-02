@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from babelith.application.events import emit_event
 from babelith.application.issues import list_issues
-from babelith.application.planning import STAGE_ORDER, plan_tasks, resolve_engines
+from babelith.application.planning import STAGE_ORDER, is_dub_mode, plan_tasks, resolve_engines
 from babelith.application.tasks import update_job_completion
 from babelith.config.settings import Profile, Settings, load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
@@ -27,6 +27,7 @@ from babelith.infrastructure.db.models import Artifact, Job, MediaAsset, Task, T
 from babelith.infrastructure.workspace import Workspace
 from babelith.util.canonical import canonical_json
 from babelith.util.hashing import config_hash, sha256_hex
+from babelith.voices.profile import DEFAULT_RATE_SPS, NO_VOICE, load_voice
 
 EXIT_CONFLICT = 5
 DEFAULT_GLOSSARIES_DIR = Path(__file__).resolve().parents[3] / "config" / "glossaries"
@@ -48,6 +49,8 @@ class JobRequest:
     profile_name: str
     idempotency_key: str | None
     glossary_id: str | None = None  # None: the profile's; "none": no glossary
+    voice_id: str | None = None  # dub modes; None: the profile's params.tts.voice
+    adaptation_enabled: bool = True  # False only with explicit user consent (spec §5.5.1)
 
 
 def _normalized(req: JobRequest) -> JobRequest:
@@ -59,6 +62,8 @@ def _normalized(req: JobRequest) -> JobRequest:
         profile_name=req.profile_name,
         idempotency_key=req.idempotency_key,
         glossary_id=req.glossary_id,
+        voice_id=req.voice_id,
+        adaptation_enabled=req.adaptation_enabled,
     )
 
 
@@ -67,6 +72,10 @@ def _request_hash(req: JobRequest) -> str:
     data.pop("idempotency_key")
     if data["glossary_id"] is None:  # hashes of pre-M3 jobs stay valid
         data.pop("glossary_id")
+    if data["voice_id"] is None:  # ... and of pre-M4 jobs
+        data.pop("voice_id")
+    if data["adaptation_enabled"]:
+        data.pop("adaptation_enabled")
     data["mode"] = str(req.mode)
     return sha256_hex(canonical_json(data))
 
@@ -138,6 +147,27 @@ def resolve_glossary(
     return glossary
 
 
+def resolve_voice(voice_id: str, tts: EngineDescriptor, voices_dir: Path | None) -> dict[str, Any]:
+    """Snapshot of the job's voice: id, reference hash and the rate for this TTS engine.
+
+    ``none`` (no reference) is only accepted by an engine with a built-in voice.
+    """
+    if voice_id == NO_VOICE:
+        if "builtin_voice" not in tts.capabilities:
+            raise BabelithError(
+                ErrorCode.INVALID_INPUT,
+                f"a engine {tts.engine_id!r} precisa de uma voz (use --voice <id>)",
+            )
+        return {"id": NO_VOICE, "reference_sha256": None, "rate_sps": DEFAULT_RATE_SPS,
+                "calibrated": False}  # fmt: skip
+    if voices_dir is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"voz {voice_id!r} não encontrada")
+    voice = load_voice(voices_dir, voice_id)
+    rate, calibrated = voice.rate_for(tts.engine_id)
+    return {"id": voice.id, "reference_sha256": voice.reference_sha256, "rate_sps": rate,
+            "calibrated": calibrated}  # fmt: skip
+
+
 def get_job(session: Session, job_id: str) -> Job:
     job = session.get(Job, job_id)
     if job is None:
@@ -154,6 +184,7 @@ def create_job(
     *,
     models_root: Path | None = None,
     glossaries_dir: Path = DEFAULT_GLOSSARIES_DIR,
+    voices_dir: Path | None = None,
 ) -> tuple[Job, bool]:
     req = _normalized(req)
     rhash = _request_hash(req)
@@ -168,7 +199,7 @@ def create_job(
     if session.get(MediaAsset, req.media_id) is None:
         raise BabelithError(ErrorCode.INVALID_INPUT, f"mídia não encontrada: {req.media_id}")
     profile = load_profile(req.profile_name, profiles_dir)
-    engines = resolve_engines(profile, registry)
+    engines = resolve_engines(profile, registry, str(req.mode))
     check_languages(engines, req.source_locale, req.target_locale)
     glossary = resolve_glossary(profile, req.glossary_id, req.target_locale, glossaries_dir)
     models = resolve_models(profile, engines, models_root)
@@ -181,6 +212,10 @@ def create_job(
         if glossary is None
         else {**glossary.model_dump(mode="json"), "content_hash": glossary.content_hash},
     }
+    if is_dub_mode(str(req.mode)):
+        voice_id = req.voice_id or profile.params.get("tts", {}).get("voice") or NO_VOICE
+        snapshot["voice"] = resolve_voice(str(voice_id), engines["tts"], voices_dir)
+        snapshot["adaptation"] = {"enabled": req.adaptation_enabled}
     now = utcnow_iso()
     job = Job(
         id=new_id("job"), media_id=req.media_id, mode=str(req.mode),

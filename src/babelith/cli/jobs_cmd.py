@@ -50,6 +50,14 @@ def create(
     glossary: str | None = typer.Option(
         None, "--glossary", help="ID do glossário (padrão: o do perfil; 'none' desativa)."
     ),
+    voice: str | None = typer.Option(
+        None, "--voice", help="Voz da dublagem (padrão: a do perfil; veja babelith voices list)."
+    ),
+    no_adaptation: bool = typer.Option(
+        False,
+        "--no-adaptation",
+        help="Dublagem sem adaptação de fala pelo LLM (mais falas fora da janela).",
+    ),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
     """Cria um job (idempotente com --idempotency-key)."""
@@ -57,10 +65,11 @@ def create(
     try:
         registry = load_registry(app_ctx.engines_path)
         with app_ctx.session() as s:
-            req = JobRequest(media, source, target, mode, profile, idempotency_key, glossary)
+            req = JobRequest(media, source, target, mode, profile, idempotency_key, glossary,
+                             voice_id=voice, adaptation_enabled=not no_adaptation)  # fmt: skip
             job, created = create_job(
                 s, req, app_ctx.profiles_dir, registry, app_ctx.settings,
-                models_root=app_ctx.ws.models_dir,
+                models_root=app_ctx.ws.models_dir, voices_dir=app_ctx.ws.voices_dir,
             )  # fmt: skip
             out = {"id": job.id, "created": created, "state": job.state}
     except BabelithError as e:

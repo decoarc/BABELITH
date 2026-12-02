@@ -44,5 +44,7 @@ def test_profiles_load() -> None:
         "extract_audio": "ffmpeg",
         "asr": "fake_asr",
         "translate": "fake_mt",
+        "adapt": "fake_adapt",
+        "tts": "fake_tts",
     }
     assert load_profile("balanced", PROFILES).stages["asr"] == "faster_whisper"

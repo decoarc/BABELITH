@@ -1,0 +1,20 @@
+Primeiro observe as formas grandes, depois desenhe os detalhes.
+Use um pincel de 30 pixels com opacidade em 50%.
+Não feche a camada de linha antes de terminar o esboço.
+Agora vamos criar uma nova camada para o lineart do personagem.
+Repare como a luz vem da esquerda e projeta a sombra para a direita.
+Se o traço tremer, aumente a estabilização para 20 no Photoshop.
+Nunca apague a camada de rascunho; apenas diminua a opacidade dela.
+Vamos dividir a cabeça em três partes iguais para posicionar os olhos.
+A ilustração final deve ter 3000 por 2000 pixels de resolução.
+Esse erro é muito comum entre iniciantes, então preste atenção.
+Pinte primeiro os tons médios e só depois as luzes e as sombras.
+O storyboard serve para planejar a cena antes de pintar.
+Quando a perspectiva estiver certa, o resto do desenho fica mais fácil.
+Segure a tecla shift para traçar uma linha reta entre dois pontos.
+Não existe atalho: é preciso praticar todos os dias, mesmo que pouco.
+Agora mesclamos as duas camadas e ajustamos as cores com a curva.
+Observe a silhueta: ela precisa ser legível mesmo sem detalhes internos.
+Na próxima aula vamos estudar a anatomia da mão em quatro etapas.
+Mantenha o pulso solto e desenhe a partir do ombro, não dos dedos.
+Por fim, salve o arquivo em PSD para manter todas as camadas.
