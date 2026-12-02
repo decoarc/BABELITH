@@ -8,8 +8,8 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from babelith.application.dub_stages import utterances_per_task
 from babelith.application.events import emit_event
+from babelith.application.expansion import units_per_task
 from babelith.application.exports import task_output
 from babelith.application.jobs import JobConflict, get_job, job_tasks
 from babelith.application.planning import is_dub_mode
@@ -43,7 +43,7 @@ def batch_edits(
         doc = UtterancesDoc.model_validate_json(inputs["utterances"][0].read_text("utf-8"))
     except (OSError, ValueError, ValidationError):
         raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ilegíveis") from None
-    batch = dub_batch(doc, batch_ordinal(task.unit_key), utterances_per_task(job))
+    batch = dub_batch(doc, batch_ordinal(task.unit_key), units_per_task(job, "utterances"))
     return {u.id: edits[u.id] for u in batch if u.id in edits}
 
 
@@ -95,7 +95,7 @@ def apply_dub_edit(
                              created_at=utcnow_iso()))  # fmt: skip
     else:
         row.text, row.created_at = text, utcnow_iso()
-    key = batch_unit_key(ids.index(unit_id) // utterances_per_task(job))
+    key = batch_unit_key(ids.index(unit_id) // units_per_task(job, "utterances"))
     reset = [t for t in tasks
              if (t.stage in ("adapt", "tts") and t.unit_key == key)
              or t.stage == "build_dub_preview"]  # fmt: skip

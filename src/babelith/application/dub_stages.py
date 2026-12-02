@@ -9,6 +9,7 @@ from typing import Any
 from babelith.adaptation.budget import estimate_ms, target_syllables
 from babelith.adaptation.prompt import ADAPT_PROMPT_V2, prompt_hash
 from babelith.application import stages as st
+from babelith.application.expansion import units_per_task
 from babelith.audio.qa import analyze_wav
 from babelith.audio.vad import speech_onsets
 from babelith.domain.errors import BabelithError, ErrorCode
@@ -96,9 +97,7 @@ MAX_ADAPT_RETRIES = 2
 
 
 def utterances_per_task(job: Job) -> int:
-    snap: dict[str, Any] = json.loads(job.profile_snapshot_json)
-    return int(snap.get("profile", {}).get("params", {}).get("utterances", {})
-               .get("units_per_task", 40))  # fmt: skip
+    return units_per_task(job, "utterances")
 
 
 def batch_utterances(ctx: st.StageContext) -> tuple[UtterancesDoc, list[Utterance], int]:

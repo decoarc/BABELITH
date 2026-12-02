@@ -1,49 +1,58 @@
 # STATUS
 
-**Data:** 2026-12-01
-**Milestone:** M3 — tradução contextual (branch `m3-traducao`)
-**Gate do M3:**
-- os itens verificáveis por teste automatizado estão em PASS (engines fake);
-- o gate real (aulas EN e ZH com o Hy-MT2 na GPU) está `NOT_RUN` e aguarda `scripts/m3/gate_run.ps1` no terminal do usuário;
-- a revisão humana de números e termos (planilha) também está `NOT_RUN`;
-- o smoke de GPU (`scripts/m3/smoke_mt.py`) e o teste `tests/integration/test_hy_runtime.py` (só com `BABELITH_GPU_TESTS=1`) ainda não rodaram.
+**Data:** 2026-12-02
+**Milestone:** M4 — dublagem PT-BR (branch `m4-dublagem`)
 
-## Gate do M3 (spec §13)
+**Gate do M4:**
+- os itens verificáveis por teste automatizado estão em PASS (engines fake);
+- o gate real está `NOT_RUN`: aulas EN e ZH com o LLM e o OmniVoice na GPU aguardam `scripts/m4/gate_run.ps1` no terminal do usuário;
+- a calibração da voz, a revisão humana (planilha) e a comparação cega de vozes também estão `NOT_RUN`;
+- os testes de runtime real (`test_llama_runtime.py`, `test_tts_runtime.py`, só com `BABELITH_GPU_TESTS=1`) ainda não rodaram.
+
+**Pendências dos milestones anteriores (terminal do usuário):**
+- gate real do M3 e revisão da planilha;
+- smoke de GPU e gate de 3 h do M2.
+
+## Gate do M4 (spec §13)
 
 | Item do gate | Estado | Evidência |
 |---|---|---|
-| Sentenças sem perda nem duplicação | PASS (automatizado) | `test_sentences.py::test_invariant_concat_equals_input` (200 sementes, EN e ZH), check `no_loss_in_sentences` |
-| Tradução por lotes com checkpoint e um load por estágio | PASS (fake) | `test_worker_translate.py` (um load de `fake_mt`; kill no meio da tradução sem refazer lote), `test_m3_cli_e2e.py::test_kill_mid_translation_no_batch_repeated` (dois kills pela CLI) |
-| Saída que não é tradução nunca vira texto silencioso | PASS (fake) | `test_translate_validate.py` (vazio, alfabeto errado, cópia da origem, repetição, explicação → retry); `test_worker_translate.py` (retry sem issue; falha persistente → `TRANSLATION_MISSING` blocker, job `needs_review`, unidade fora do SRT de destino) |
-| Números e glossário verificados | PASS (automatizado) / NOT_RUN (humano) | aviso `TRANSLATION_CHECK`, check `no_unflagged_number_or_glossary_violation`; a revisão humana usa `scripts/m3/review_sheet.py` |
-| Cues legíveis dentro das janelas | PASS (automatizado) | `test_cues.py` (unidade longa em várias cues, extensão sem sobrepor, CJK sem partir grafema, palavra longa inteira), `test_target_srt_cues_within_unit_windows` |
-| Troca de destino reaproveita o ASR | PASS (fake) | `test_change_target_reuses_asr_and_sentences`, `test_new_target_job_does_not_rerun_asr` |
-| SRT/VTT exportados como sidecars | PASS (fake) | `test_subtitle_mode_end_to_end_en_and_zh` (4 arquivos, UTF-8, LF, nunca sobrescreve) |
-| Idioma ou glossário inválido recusado na criação | PASS | `test_jobs.py`, `test_cli_jobs.py::test_create_with_unsupported_language_exit2` (exit 2) |
-| Runtime real Hy-MT2 | NOT_RUN | `hy_engine.py` importa no venv do runtime (transformers 5.24.1, CUDA disponível); load e geração ainda não foram executados |
+| Falas no tempo de origem, com orçamento pela janela | PASS (automatizado) | `test_utterances.py`, `test_vad.py`, `test_plan_expands_adapt_and_tts` |
+| Adaptação só quando não cabe, preservando as regras | PASS (fake) | `test_adapt_validate.py`, `test_all_passthrough_never_calls_the_llm`, `test_over_budget_units_are_adapted`, `test_retry_then_ok_and_persistent_failure` (`ADAPTATION_FAILED`) |
+| Edição manual nunca sobrescrita; editar sintetiza só a fala | PASS (fake) | `test_manual_edit_is_kept`, `test_edit_one_utterance_synthesizes_one`, `test_audio_mode_preview_export_and_edit` (CLI) |
+| TTS por fala com cache, medição no core e retry | PASS (fake) | `test_tts_cache.py`, `test_tts_retry_then_ok`, `test_tts_persistent_failure_is_a_blocker`, `test_tts_cache_reused_by_a_second_job` |
+| Kill no meio do TTS não refaz takes | PASS (fake) | `test_kill_mid_tts_reuses_cache` (CLI) |
+| OOM no TTS falha a task sem corromper o job | PASS (fake) | `test_tts_oom_fails_the_task_cleanly` |
+| Prévia 48 kHz com a duração da origem + `dub_report.json` | PASS (fake) | `test_preview_and_report`, `test_dub_report.py`, export do `.dub-preview.wav` |
+| Ritmo da voz calibrado por engine | PASS (fake) | `test_calibrate_with_fake_tts_saves_the_rate`, `test_rate_change_changes_adapt_fingerprint` |
+| Nenhum texto de aula em eventos | PASS | `test_no_lesson_text_in_events` |
+| Runtimes reais (llama.cpp, OmniVoice, Qwen3-TTS) | NOT_RUN | os três importam nos seus venvs; load e geração não foram executados |
+| Gate real EN/ZH, revisão humana e comparação de vozes | NOT_RUN | ensaio com `fake` em `docs/benchmarks/M4.md` (4/4 checks PASS) |
 
-## Verificação (2026-12-01)
+## Verificação (2026-12-02)
 
 | Comando | Resultado |
 |---|---|
-| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **484 passed, 2 skipped**: symlink sem privilégio; `test_hy_runtime.py` sem `BABELITH_GPU_TESTS=1` |
+| `uv run pytest -m "ffmpeg or not ffmpeg"` | exit 0, **610 passed, 5 skipped**: 4 testes de GPU sem `BABELITH_GPU_TESTS=1` e 1 de symlink sem privilégio |
 | `uv run ruff check` / `ruff format --check` / `pyright` | exit 0 / exit 0 / 0 errors |
 
 ## Decisões
 
-- ADR `docs/adr/0005-m3-translation.md`.
-- Runbook `docs/runbooks/m3-legendas.md`.
-- Evidência do gate: `docs/benchmarks/M3.md`.
+- ADR `docs/adr/0006-m4-dubbing.md`.
+- Runbook `docs/runbooks/m4-dublagem.md`.
+- Evidência do gate: `docs/benchmarks/M4.md`.
 
 ## Próxima tarefa
 
-1. Usuário: rodar `scripts\m3\gate_run.ps1` com uma aula EN e uma ZH, preencher a planilha de revisão e colar o relatório e o resumo em `docs/benchmarks/M3.md`.
-2. Usuário (pendente do M2): smoke de GPU e gate de 3 h do M2 (`docs/runbooks/m2-asr.md`).
-3. Revisão e merge do branch `m3-traducao`.
-4. M4 — dublagem. Só começa com a aprovação do usuário.
+1. Usuário: gravar a voz de referência, rodar `voices add` e `voices calibrate`.
+2. Usuário: rodar `scripts\m4\gate_run.ps1` (EN + ZH), preencher a planilha e fazer a comparação cega (`scripts\m4\compare_tts.py`).
+3. Usuário (pendente): gate real do M3 e gate de 3 h do M2.
+4. Revisão e merge do branch `m4-dublagem`.
+5. M5 — fit, mix e MKV. Só começa com a aprovação do usuário.
 
 ## Histórico
 
 - **M0 — viabilidade:** gate PASS em 2026-11-30 (`docs/benchmarks/M0.md`). Decisão: construir o BABELITH e usar o pyVideoTrans só como referência.
 - **M1 — fundação:** gate PASS e merge em 2026-12-01 (PR #1).
 - **M2 — transcrição robusta:** aprovado pelo usuário em 2026-12-01 e mergeado (PR #2) com os itens automatizados em PASS. O gate de 3 h na GPU e o smoke de GPU ficaram `NOT_RUN` (`docs/benchmarks/M2.md`).
+- **M3 — tradução contextual:** mergeado (PR #3) em 2026-12-01 com os itens automatizados em PASS. O gate real na GPU ficou `NOT_RUN` (`docs/benchmarks/M3.md`).
