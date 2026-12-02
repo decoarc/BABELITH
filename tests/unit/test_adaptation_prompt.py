@@ -44,3 +44,18 @@ def test_parse_rejects_missing_extra_duplicate():
 def test_parse_tolerates_code_fence():
     text = '```json\n{"items":[{"id":"a","dub_text":"x"}]}\n```'
     assert parse_adaptation_response(text, ["a"]) == {"a": "x"}
+
+
+def test_v2_prompt_carries_rules_and_reasons_and_hash():
+    from babelith.adaptation.prompt import ADAPT_PROMPT_V2, parse_adaptation_items, prompt_hash
+
+    item = AdaptationItem("u1", "s", "t", 9, [], reasons=["NUMBERS"])
+    msgs = build_adaptation_messages([item], version=ADAPT_PROMPT_V2)
+    assert "reasons" in msgs[0]["content"] and "DATA>>>" in msgs[1]["content"]
+    assert '"reasons": [' in msgs[1]["content"] and "NUMBERS" in msgs[1]["content"]
+    assert len(prompt_hash(ADAPT_PROMPT_V2)) == 64
+    assert prompt_hash(ADAPT_PROMPT_V2) != prompt_hash("adaptation_v1")
+    text = '<think>x</think>{"items":[{"id":"a","dub_text":"x"},{"id":"a","dub_text":"y"}]}'
+    assert parse_adaptation_items(text) == [("a", "x"), ("a", "y")]  # lenient: core decides
+    with pytest.raises(StructureError):
+        parse_adaptation_items("sem json")
