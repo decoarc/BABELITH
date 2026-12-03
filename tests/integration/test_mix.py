@@ -6,7 +6,6 @@ from pathlib import Path
 import numpy as np
 import pytest
 import soundfile as sf  # pyright: ignore[reportMissingTypeStubs]
-from sqlalchemy import select
 from test_worker_dub import create, make_ctx, output, set_params, tasks, utterances
 
 from babelith.application.context import AppContext
@@ -14,7 +13,6 @@ from babelith.application.jobs import get_job
 from babelith.application.worker import Worker
 from babelith.audio.loudness import integrated_loudness
 from babelith.dub.fit_doc import FitDoc
-from babelith.infrastructure.db.models import ReviewIssue
 from babelith.timeline.placement import ms_to_sample
 
 pytestmark = pytest.mark.ffmpeg
@@ -36,16 +34,12 @@ def state(ctx: AppContext, job_id: str) -> str:
 
 
 def accept_all(ctx: AppContext, job_id: str, code: str) -> int:
-    # Task 6 replaces this direct DB edit with accept_issue
-    with ctx.session() as s:
-        rows = s.scalars(select(ReviewIssue).where(ReviewIssue.job_id == job_id,
-                                                   ReviewIssue.code == code,
-                                                   ReviewIssue.status == "open")).all()  # fmt: skip
-        for r in rows:
-            r.status, r.resolution = "accepted", "teste"
-        from babelith.application.tasks import update_job_completion
+    from babelith.application.issues import accept_issue, list_issues
 
-        update_job_completion(s, job_id)
+    with ctx.session() as s:
+        rows = [i for i in list_issues(s, job_id) if i.code == code]
+        for r in rows:
+            accept_issue(s, job_id, r.id, "aceito no teste")
         return len(rows)
 
 

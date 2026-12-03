@@ -111,3 +111,15 @@ def test_create_with_unsupported_language_exit2(tmp_path: Path) -> None:
     code, out = _run(ws, "jobs", "create", "--media", mid, "--source", "en", "--target", "pt-BR",
                      "--glossary", "none", "--json")  # fmt: skip
     assert code == 0, out
+
+
+def test_jobs_accept_exit_codes(tmp_path: Path) -> None:
+    ws, job_id = _job_with_issue(tmp_path)
+    (iss,) = json.loads(_run(ws, "jobs", "issues", job_id, "--json")[1])
+    assert _run(ws, "jobs", "accept", job_id, "iss_nope", "--reason", "x")[0] == 2
+    assert _run(ws, "jobs", "accept", job_id, iss["id"], "--reason", "  ")[0] == 2
+    code, out = _run(ws, "jobs", "accept", job_id, iss["id"], "--reason", "revisado à mão")
+    assert code == 0 and out.startswith(f"{job_id}: "), out
+    assert json.loads(_run(ws, "jobs", "issues", job_id, "--json")[1]) == []
+    (acc,) = json.loads(_run(ws, "jobs", "issues", job_id, "--all", "--json")[1])
+    assert (acc["status"], acc["resolution"]) == ("accepted", "revisado à mão")
