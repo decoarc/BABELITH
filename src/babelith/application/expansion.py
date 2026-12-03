@@ -15,22 +15,28 @@ from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from babelith.application.events import emit_event
 from babelith.application.issues import clear_issues, open_issue
 from babelith.application.planning import SPECS, new_task
 from babelith.asr.chunking import ChunkPlan
 from babelith.asr.errors import validation_summary
 from babelith.asr.transcript import TranscriptDoc, issues_from_transcript
+from babelith.config.dub_params import fit_params
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.domain.states import TaskState
 from babelith.dub.doc import DubDoc, issues_from_dub
+from babelith.dub.fit import reduced_budget
+from babelith.dub.fit_doc import FitDoc, issues_from_fit, refit_candidates
 from babelith.dub.takes import TakesDoc, issues_from_takes
 from babelith.dub.utterances import UtterancesDoc
 from babelith.infrastructure.artifacts import artifact_path
 from babelith.infrastructure.db.models import (
     Artifact,
     Chunk,
+    FitBudget,
     Job,
+    ReviewIssue,
     Task,
     TaskDependency,
     TaskOutput,
@@ -155,8 +161,9 @@ def dub_batch_keys(n_utterances: int, per_task: int) -> list[str]:
 def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per_task: int) -> int:
     """Create the ``adapt`` and ``tts`` batch tasks of ``plan_task``'s job (ADR 0006 §1).
 
-    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM) and
-    ``build_dub_preview`` on every ``adapt`` and ``tts`` (its report counts both).
+    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM); ``fit``
+    (or a legacy M4 ``build_dub_preview``) depends on every ``adapt`` and ``tts``, and ``mix``
+    on ``fit`` (ADR 0007 §1).
     Idempotent; another batching is INVALID_OUTPUT.
     """
     job = session.get(Job, plan_task.job_id)
@@ -176,7 +183,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
         return 0
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
     fixed = _job_tasks_by_stage(session, job.id)
-    preview = fixed.get("build_dub_preview")
+    preview = fixed.get("fit") or fixed.get("build_dub_preview")
+    mix = fixed.get("mix")
     created: dict[str, list[Task]] = {"adapt": [], "tts": []}
     for stage in ("adapt", "tts"):
         engine = str(snapshot["engines"][stage]["engine_id"])
@@ -196,6 +204,10 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
             session.add(TaskDependency(task_id=t.id, depends_on_task_id=a.id))
         if preview is not None:
             session.add(TaskDependency(task_id=preview.id, depends_on_task_id=t.id))
+    if mix is not None and preview is not None and preview.stage == "fit":
+        session.add(TaskDependency(task_id=mix.id, depends_on_task_id=preview.id))
+        for t in (*created["adapt"], *created["tts"]):  # the report counts both
+            session.add(TaskDependency(task_id=mix.id, depends_on_task_id=t.id))
     job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
     session.flush()
     return len(wanted) * 2
@@ -382,18 +394,129 @@ def sync_take_issues(session: Session, ws: Workspace, task: Task) -> int:
     return len(specs)
 
 
-def tts_takes_intact(session: Session, ws: Workspace, task: Task) -> bool:
-    """Every ``ok`` take of a succeeded tts task still exists on disk (takes live in the
-    cache, which the user may delete). Not a tts task or no output → True/False as usual."""
-    if task.stage != "tts":
-        return True
+def outputs_intact(session: Session, ws: Workspace, task: Task) -> bool:
+    """Every audio file a succeeded ``tts`` or ``fit`` task points to still exists (they live
+    in the caches, which the user may delete). Other stages: True."""
     try:
-        doc = TakesDoc.model_validate_json(
-            _output_path(session, ws, task, "takes").read_text("utf-8")
-        )
+        if task.stage == "tts":
+            doc = TakesDoc.model_validate_json(
+                _output_path(session, ws, task, "takes").read_text("utf-8")
+            )
+            return all(Path(k.wav_path).is_file() for k in doc.takes if k.status == "ok")
+        if task.stage == "fit":
+            fit = load_fit(session, ws, task)
+            return all(Path(i.wav_path).is_file() for i in fit.items if i.wav_path)
     except (BabelithError, OSError, ValueError, ValidationError):
         return False
-    return all(Path(k.wav_path).is_file() for k in doc.takes if k.status == "ok")
+    return True
+
+
+def load_fit(session: Session, ws: Workspace, fit_task: Task) -> FitDoc:
+    try:
+        raw = _output_path(session, ws, fit_task, "fit").read_text("utf-8")
+        return FitDoc.model_validate_json(raw)
+    except ValidationError as e:
+        msg = f"encaixe ilegível: {validation_summary(e)}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+    except (OSError, ValueError) as e:
+        msg = f"encaixe ilegível: {type(e).__name__}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg) from None
+
+
+def _max_rounds(job: Job) -> int:
+    snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
+    return fit_params(snapshot.get("profile", {}).get("params", {})).max_fit_regenerations
+
+
+def _clear_fit_issues(session: Session, job_id: str) -> None:
+    from babelith.infrastructure.db.models import ReviewIssue
+
+    found = session.scalars(select(ReviewIssue).where(
+        ReviewIssue.job_id == job_id, ReviewIssue.unit_key.like("fit:%"),
+        ReviewIssue.status == "open",
+    )).all()  # fmt: skip
+    for issue in found:
+        session.delete(issue)
+    session.flush()
+
+
+def sync_fit_issues(session: Session, ws: Workspace, fit_task: Task) -> int:
+    """Replace the ``fit:<utterance>`` issues with those of the fit artifact; items going to
+    another re-fit round get none yet (ADR 0007 §3)."""
+    job = session.get(Job, fit_task.job_id)
+    assert job is not None
+    doc = load_fit(session, ws, fit_task)
+    skip = frozenset(i.id for i in refit_candidates(doc, _max_rounds(job)))
+    _clear_fit_issues(session, job.id)
+    specs = issues_from_fit(doc, skip)
+    # an accepted fit exception is identified by unit and code (its placement may move): it
+    # stays accepted while the unit still has that issue and is dropped once it no longer
+    # applies, so it is never re-opened nor left stale in the manifest (review M5 #3)
+    accepted = {(i.unit_key, i.code): i for i in session.scalars(select(ReviewIssue).where(
+        ReviewIssue.job_id == job.id, ReviewIssue.unit_key.like("fit:%"),
+        ReviewIssue.status == "accepted"))}  # fmt: skip
+    kept: set[tuple[str, str]] = set()
+    for uid, spec in specs:
+        key = (f"fit:{uid}", spec.code)
+        prev = accepted.get(key)
+        if prev is not None:
+            prev.severity, prev.message, prev.excerpt = spec.severity, spec.message, spec.excerpt
+            prev.start_ms, prev.end_ms, prev.updated_at = spec.start_ms, spec.end_ms, utcnow_iso()
+            kept.add(key)
+            continue
+        open_issue(session, job.id, unit_key=key[0], code=spec.code,
+                   severity=spec.severity, message=spec.message, excerpt=spec.excerpt,
+                   start_ms=spec.start_ms, end_ms=spec.end_ms)  # fmt: skip
+    for key, issue in accepted.items():
+        if key not in kept:
+            session.delete(issue)
+    session.flush()
+    return len(specs)
+
+
+def apply_refit(session: Session, ws: Workspace, fit_task: Task) -> int:
+    """Start another adaptation round for the over-window items that still have rounds left:
+    record their reduced budgets and reset their ``adapt``/``tts`` batches, ``fit`` and ``mix``
+    together (one LLM load and one TTS load per round). Returns how many utterances."""
+    from babelith.application.tasks import reset_tasks
+
+    job = session.get(Job, fit_task.job_id)
+    assert job is not None
+    doc = load_fit(session, ws, fit_task)
+    items = refit_candidates(doc, _max_rounds(job))
+    if not items:
+        return 0
+    plan = next(t for t in _job_tasks_list(session, job.id) if t.stage == "plan_utterances")
+    order = [u.id for u in load_utterances(session, ws, plan).utterances]
+    per_task = units_per_task(job, "utterances")
+    keys: set[str] = set()
+    now = utcnow_iso()
+    new_round = 0
+    for i in items:
+        budget = reduced_budget(
+            i.budget_ms, i.window_end_ms - i.window_start_ms, i.natural_ms, i.estimated_ms
+        )
+        row = session.scalar(select(FitBudget).where(FitBudget.job_id == job.id,
+                                                     FitBudget.unit_id == i.id))  # fmt: skip
+        if row is None:
+            row = FitBudget(job_id=job.id, unit_id=i.id, round=0, budget_ms=budget,
+                            created_at=now)  # fmt: skip
+            session.add(row)
+        row.round, row.budget_ms, row.created_at = i.round + 1, budget, now
+        new_round = max(new_round, row.round)
+        keys.add(batch_unit_key(order.index(i.id) // per_task))
+    reset = [t for t in _job_tasks_list(session, job.id)
+             if (t.stage in ("adapt", "tts") and t.unit_key in keys)
+             or t.stage in ("fit", "mix")]  # fmt: skip
+    reset_tasks(session, reset)
+    emit_event(session, job.id, "refit", {"round": new_round, "items": len(items),
+                                         "batches": len(keys)})  # fmt: skip
+    session.flush()
+    return len(items)
+
+
+def _job_tasks_list(session: Session, job_id: str) -> list[Task]:
+    return list(session.scalars(select(Task).where(Task.job_id == job_id)).all())
 
 
 def after_success(session: Session, ws: Workspace, task: Task) -> None:
@@ -419,3 +542,6 @@ def after_success(session: Session, ws: Workspace, task: Task) -> None:
         assert job is not None
         doc = load_utterances(session, ws, task)
         expand_dub_batches(session, task, len(doc.utterances), units_per_task(job, "utterances"))
+    elif task.stage == "fit":
+        sync_fit_issues(session, ws, task)
+        apply_refit(session, ws, task)

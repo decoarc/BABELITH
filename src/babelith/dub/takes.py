@@ -39,17 +39,12 @@ class TakesDoc(_Doc):
 
 
 def issues_from_takes(doc: TakesDoc) -> list[IssueSpec]:
-    """``failed`` → TTS_FAILED (blocker); a take longer than its window → DUB_OVER_WINDOW
-    (warning; fit is M5). The excerpt is the dub text (local database only)."""
+    """``failed`` → TTS_FAILED (blocker). Window overflow is judged by ``fit`` (ADR 0007 §3).
+    The excerpt is the dub text (local database only)."""
     out: list[IssueSpec] = []
     for k in doc.takes:
-        end = k.start_ms + k.duration_ms
         if k.status == "failed":
             msg = f"síntese falhou após {k.attempts} tentativas ({', '.join(k.reasons)})"
             out.append(IssueSpec("TTS_FAILED", "blocker", msg, k.dub_text, k.start_ms,
                                  k.window_end_ms))  # fmt: skip
-        elif k.over_window_ms > 0:
-            msg = (f"a fala dura {k.duration_ms} ms e passa {k.over_window_ms} ms da janela; "
-                   "encurte o texto (dub edit) ou aguarde o ajuste do M5")  # fmt: skip
-            out.append(IssueSpec("DUB_OVER_WINDOW", "warning", msg, k.dub_text, k.start_ms, end))
     return out

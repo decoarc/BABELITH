@@ -51,3 +51,20 @@ def test_partial_or_truncated_file_is_never_returned(tmp_path: Path) -> None:
     other = _key(seed=9)
     (take.path.parent / f"{other}.wav.123.partial").write_bytes(b"x")  # leftover temp
     assert cache.get(other) is None
+
+
+def test_named_cache_has_its_own_dir_and_staging(tmp_path: Path) -> None:
+    fit = TTSCache(tmp_path / "cache", "fit")
+    assert fit.dir == tmp_path / "cache" / "fit"
+    assert fit.staging_dir == tmp_path / "cache" / "fit" / "staging"
+    take = fit.put(_key(), _wav(tmp_path / "x.wav"), duration_ms=500, sample_rate=24_000)
+    assert take.path.parent.parent == tmp_path / "cache" / "fit"
+    assert TTSCache(tmp_path / "cache").get(_key()) is None
+
+
+def test_meta_roundtrip(tmp_path: Path) -> None:
+    cache = TTSCache(tmp_path / "cache", "fit")
+    cache.put(_key(), _wav(tmp_path / "x.wav"), duration_ms=500, sample_rate=48_000,
+              meta={"gain_db": -3.5})  # fmt: skip
+    got = cache.get(_key())
+    assert got is not None and got.meta == {"gain_db": -3.5}

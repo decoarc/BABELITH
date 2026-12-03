@@ -99,3 +99,36 @@ def audio_1min(media_dir: Path) -> Path:
         "-c:a", "flac", str(out),
     )  # fmt: skip
     return out
+
+
+@pytest.fixture(scope="session")
+def video_two_audio_chapters(media_dir: Path) -> Path:
+    """3 s video with two audio streams (eng + untagged) and one chapter."""
+    meta = media_dir / "chapters.txt"
+    meta.write_text(";FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=3000\n"
+                    "title=Intro\n", encoding="utf-8")  # fmt: skip
+    out = media_dir / "duas faixas 明.mkv"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "testsrc=duration=3:size=160x120:rate=25",
+        "-f", "lavfi", "-i", "sine=frequency=440:duration=3:sample_rate=48000",
+        "-f", "lavfi", "-i", "sine=frequency=660:duration=3:sample_rate=48000",
+        "-f", "ffmetadata", "-i", str(meta),
+        "-map", "0:v", "-map", "1:a", "-map", "2:a", "-map_chapters", "3",
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "flac",
+        "-metadata:s:a:0", "language=eng",
+        str(out),
+    )  # fmt: skip
+    return out
+
+
+@pytest.fixture(scope="session")
+def video_lesson_1min(media_dir: Path) -> Path:
+    """60 s lesson stand-in: testsrc at 10 fps + the ``audio_1min`` tone as AAC."""
+    out = media_dir / "aula video 明.mp4"
+    _ffmpeg(
+        "-f", "lavfi", "-i", "testsrc=duration=60:size=160x120:rate=10",
+        "-f", "lavfi", "-i", "sine=frequency=330:duration=60:sample_rate=16000",
+        "-map", "0:v", "-map", "1:a", "-c:v", "libx264", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-shortest", str(out),
+    )  # fmt: skip
+    return out

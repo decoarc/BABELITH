@@ -23,8 +23,8 @@ from sqlalchemy.exc import OperationalError
 
 from babelith.application import stages as stages_mod
 from babelith.application.context import AppContext
-from babelith.application.dub_stages import EDITS_PARAM
-from babelith.application.edits import batch_edits
+from babelith.application.dub_stages import EDITS_PARAM, FIT_PARAM
+from babelith.application.edits import batch_edits, batch_fit_budgets, job_fit_budgets
 from babelith.application.events import emit_event
 from babelith.application.fingerprint import task_fingerprint
 from babelith.application.planning import stage_params
@@ -134,9 +134,10 @@ class Worker:
 
     # ------------------------------------------------------------------ queue view
     def _ready(self, engine_id: str | None = None) -> list[tuple[Task, Job]]:
-        now_iso = to_iso(self.now())
+        now = self.now()  # one reading: a task readied here must pass the filter below
+        now_iso = to_iso(now)
         with self.ctx.session() as s:
-            refresh_readiness(s, self.now())
+            refresh_readiness(s, now)
             for job in s.scalars(
                 select(Job).where(Job.state.in_([JobState.pausing, JobState.cancelling]))
             ).all():
@@ -395,6 +396,9 @@ class Worker:
                 glossary = snap.get("glossary")
                 hashes["glossary"] = str(glossary["content_hash"]) if glossary else "none"
                 params[EDITS_PARAM] = batch_edits(s, job, task, ins)
+                params[FIT_PARAM] = batch_fit_budgets(s, job, task, ins)
+            if task.stage == "fit":
+                params[FIT_PARAM] = job_fit_budgets(s, job.id)
             if task.stage == "translate":
                 hashes["unit"] = task.unit_key
                 hashes["target"] = job.target_locale

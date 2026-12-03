@@ -1,5 +1,5 @@
-"""M4 end-to-end through the real CLI: audio mode (utterances → adaptation → TTS → preview),
-export of the preview WAV, `dub show`/`dub edit` (one take synthesized again), kill mid-TTS."""
+"""M4 end-to-end through the real CLI: audio mode (utterances → adaptation → TTS → fit → mix),
+export of the dub track (M5), `dub show`/`dub edit` (one take synthesized again), kill mid-TTS."""
 
 import contextlib
 import json
@@ -85,9 +85,10 @@ def test_audio_mode_preview_export_and_edit(tmp_path: Path, audio_1min: Path) ->
     assert r.returncode == 0, r.stderr
     paths = [Path(p) for p in json.loads(r.stdout)["paths"]]
     assert len({p.parent for p in paths}) == 1
-    wav = next(p for p in paths if p.name == "aula-curta.pt-BR.dub-preview.wav")
-    s = analyze_wav(wav)
-    assert s.sample_rate == 48_000 and s.channels == 1 and abs(s.duration_ms - 60_000) <= 50
+    track = next(p for p in paths if p.name == "aula-curta.pt-BR.dub.flac")  # M5: the dub track
+    s = analyze_wav(track)
+    assert s.sample_rate == 48_000 and s.channels == 2 and abs(s.duration_ms - 60_000) <= 50
+    assert any(p.name == "aula-curta.pt-BR.manifest.json" for p in paths)
 
     r = cli(ws, env, "dub", "show", job_id, "--json")
     assert r.returncode == 0, r.stderr

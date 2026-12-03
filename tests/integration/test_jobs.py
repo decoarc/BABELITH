@@ -282,7 +282,7 @@ def _dub_req(media_id: str, mode: JobMode = JobMode.full, **kw: Any) -> JobReque
     return JobRequest(media_id, "en", "pt-BR", mode, "fake", None, **kw)
 
 
-def test_dub_mode_plans_m4_static_stages(
+def test_dub_job_plans_fit_and_mix(
     db_session: Session, registry: dict[str, EngineDescriptor]
 ) -> None:
     m = make_media(db_session)
@@ -290,7 +290,7 @@ def test_dub_mode_plans_m4_static_stages(
     stages = [t.stage for t in job_tasks(db_session, job.id)]
     assert stages == [
         "extract_audio", "plan_chunks", "merge_transcript", "segment_sentences",
-        "build_subtitles", "plan_utterances", "build_dub_preview",
+        "build_subtitles", "plan_utterances", "fit", "mix",
     ]  # fmt: skip
     assert "adapt" not in stages and "tts" not in stages  # expanded later
     snap = json.loads(job.profile_snapshot_json)
@@ -350,4 +350,22 @@ def test_none_voice_refused_for_engine_without_builtin_voice(
 
     with pytest.raises(BabelithError) as e:
         resolve_voice("none", registry["omnivoice"], None)
+    assert e.value.code is ErrorCode.INVALID_INPUT
+
+
+def test_dub_job_invalid_fit_params_is_exit2(
+    db_session: Session, registry: dict[str, EngineDescriptor], tmp_path: Path
+) -> None:
+    import shutil
+
+    import yaml
+
+    profiles = tmp_path / "profiles"
+    shutil.copytree(REPO / "config" / "profiles", profiles)
+    data = yaml.safe_load((profiles / "fake.yaml").read_text("utf-8"))
+    data["params"]["fit"]["max_tempo"] = 2.5
+    (profiles / "fake.yaml").write_text(yaml.safe_dump(data), encoding="utf-8")
+    m = make_media(db_session)
+    with pytest.raises(BabelithError) as e:
+        create_job(db_session, _dub_req(m.id), profiles, registry, Settings())
     assert e.value.code is ErrorCode.INVALID_INPUT

@@ -57,3 +57,16 @@ params:
     seed: 1234
     max_retries: 2
     max_silence_ratio: 0.5
+  fit:
+    max_tempo: 1.15
+    min_tempo: 0.90
+    max_fit_regenerations: 2
+    rms_target_dbfs: -20.0
+  mix:
+    loudness_lufs: -16
+    true_peak_dbtp: -1
+    lra: 11
+    sample_rate: 48000
+    channels: 2
+  export:
+    audio_codec: flac

@@ -91,8 +91,10 @@ def test_plan_expands_adapt_and_tts(tmp_path: Path, audio_1min: Path) -> None:
     assert [t.unit_key for t in adapt] == expected == [t.unit_key for t in tts]
     adapt_ids = {t.id for t in adapt}
     assert all(adapt_ids <= deps_of(ctx, t) for t in tts)  # every tts waits for every adapt
-    (prev,) = tasks(ctx, job_id, "build_dub_preview")
-    assert {t.id for t in tts} <= deps_of(ctx, prev)
+    (fit,) = tasks(ctx, job_id, "fit")
+    assert {t.id for t in tts} <= deps_of(ctx, fit)
+    (mix,) = tasks(ctx, job_id, "mix")
+    assert fit.id in deps_of(ctx, mix)
     (plan,) = tasks(ctx, job_id, "plan_utterances")
     assert {t.id for t in tasks(ctx, job_id, "translate")} <= deps_of(ctx, plan)
     assert plan.state == "succeeded" and plan.fingerprint
@@ -288,12 +290,17 @@ def test_tts_persistent_failure_is_a_blocker(tmp_path: Path, audio_1min: Path) -
 
 def test_tts_over_window_is_flagged(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path, tts={"rate_sps": 0.5})  # the voice is far slower than planned
+    set_params(ctx, "fit", max_fit_regenerations=0)  # keep the first-round takes
     job_id = create(ctx, audio_1min)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     got = takes(ctx, job_id)
     assert got and all(k.target_ms is None for k in got)  # estimates fit: no target sent
     assert all(k.over_window_ms == k.start_ms + k.duration_ms - k.window_end_ms > 0 for k in got)
-    assert ("DUB_OVER_WINDOW", "warning") in all_codes(ctx, job_id)
+    from babelith.application.issues import list_issues
+
+    with ctx.session() as s:  # the window is judged by fit now (ADR 0007 §3), not by tts
+        keys = {(i.unit_key.split(":")[0], i.code) for i in list_issues(s, job_id)}
+    assert ("tts", "DUB_OVER_WINDOW") not in keys and ("fit", "DUB_OVER_WINDOW") in keys
 
 
 def test_target_ms_sent_when_estimate_exceeds_budget(tmp_path: Path, audio_1min: Path) -> None:
@@ -351,22 +358,20 @@ def test_tts_oom_fails_the_task_cleanly(tmp_path: Path, audio_1min: Path) -> Non
 def preview(ctx: AppContext, job_id: str) -> tuple[Path, dict[str, Any]]:
     import json
 
-    (t,) = tasks(ctx, job_id, "build_dub_preview")
-    return output(ctx, t, "dub_preview"), json.loads(
-        output(ctx, t, "dub_report").read_text("utf-8")
-    )
+    (t,) = tasks(ctx, job_id, "mix")
+    return output(ctx, t, "dub_track"), json.loads(output(ctx, t, "dub_report").read_text("utf-8"))
 
 
-def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
+def test_dub_track_and_report(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.audio.qa import analyze_wav
 
     ctx = make_ctx(tmp_path)
     job_id = create(ctx, audio_1min)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
-    wav, report = preview(ctx, job_id)
-    s = analyze_wav(wav)
-    assert s.sample_rate == 48_000 and s.channels == 1
-    assert abs(s.duration_ms - utterances(ctx, job_id).audio_duration_ms) <= 50
+    track, report = preview(ctx, job_id)
+    s = analyze_wav(track)
+    assert s.sample_rate == 48_000 and s.channels == 2
+    assert abs(s.duration_ms - utterances(ctx, job_id).audio_duration_ms) <= 1
     assert s.silence_ratio < 0.95  # takes were placed
     n = len(utterances(ctx, job_id).utterances)
     assert report["units"] == n and report["adaptation"]["passthrough"]["count"] == n
@@ -405,7 +410,7 @@ def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) ->
     with ctx.session() as s:
         reset = apply_dub_edit(s, ctx.ws, job_id, target, "Fala nova e curta.")
     edited = next(t for t in tasks(ctx, job_id, "tts") if t.id in reset)
-    assert len(reset) == 3 and edited.state == "pending"
+    assert len(reset) == 4 and edited.state == "pending"  # adapt, tts, fit, mix
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     edited = next(t for t in tasks(ctx, job_id, "tts") if t.id == edited.id)
     assert edited.state == "succeeded" and synthesized(ctx, edited) == 1
@@ -440,7 +445,7 @@ def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: P
     with ctx.session() as s, pytest.raises(BabelithError):
         apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "   ")
     with ctx.session() as s:
-        (t,) = [t for t in job_tasks(s, job_id) if t.stage == "build_dub_preview"]
+        (t,) = [t for t in job_tasks(s, job_id) if t.stage == "mix"]
         t.state = "running"
     with ctx.session() as s, pytest.raises(BabelithError) as e:
         apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "x")
@@ -483,7 +488,7 @@ def test_deleted_cache_recovers_with_jobs_retry(tmp_path: Path, audio_1min: Path
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     with ctx.session() as s:
         job = get_job(s, job_id)
-        if job.state == "failed":  # the preview found takes missing: `jobs retry` must recover
+        if job.state == "failed":  # fit found takes missing: `jobs retry` must recover
             assert "jobs retry" in (job.last_error or "")
             retry_job(s, job_id, ctx.ws)
     Worker(ctx, poll_s=0.1).run(until_idle=True)

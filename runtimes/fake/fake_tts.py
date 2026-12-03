@@ -2,9 +2,11 @@
 
 Launcher ``core`` (reuses the core's PT-BR syllable counter). Writes a 24 kHz sine per item:
 ``syllables / rate_sps`` seconds (behaviour ``rate_sps``, default 6.0), or ``target_ms`` when
-given (``duration_control``). Per-item
+given (``duration_control``; behaviour ``ignore_target: true`` disobeys it). Per-item
 injections, lists of item ids: ``empty_on`` (0 samples), ``clip_on`` (full-scale square),
-``silent_on`` (zeros). ``fail_attempts: n`` limits them to attempts ``0..n-1``.
+``silent_on`` (zeros). ``extra_samples: k`` appends k samples to every non-empty take (a
+length that is not a whole number of ms, like a real 24 kHz engine).
+``fail_attempts: n`` limits them to attempts ``0..n-1``.
 ``crash_once_after: k`` kills the process after writing k takes (once per out_dir). The
 process-level behaviours of ``FakeASR`` (crash_on, fail_code_on, delay_ms, ...) apply too.
 """
@@ -31,8 +33,8 @@ SR = 24_000
 FAKE_RATE_SPS = 6.0
 
 
-def _write_wav(path: Path, ms: int, kind: str) -> None:
-    n = SR * ms // 1000
+def _write_wav(path: Path, ms: int, kind: str, extra: int = 0) -> None:
+    n = SR * ms // 1000 + (extra if ms > 0 else 0)
     with wave.open(str(path), "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
@@ -62,7 +64,8 @@ class FakeTTS(FakeASR):
         for it in payload["items"]:
             iid = str(it["id"])
             rate = float(self.behavior.get("rate_sps") or FAKE_RATE_SPS)
-            ms = it.get("target_ms") or round(count_syllables_pt(it["text"]) / rate * 1000)
+            target = None if self.behavior.get("ignore_target") else it.get("target_ms")
+            ms = target or round(count_syllables_pt(it["text"]) / rate * 1000)
             kind = "tone"
             if self._hit("empty_on", iid, inject):
                 ms = 0
@@ -72,7 +75,7 @@ class FakeTTS(FakeASR):
                 kind = "silent"
             wav = out_dir / f"{it.get('file') or iid}.wav"
             tmp = wav.with_name(f"{wav.stem}.{os.getpid()}.partial.wav")
-            _write_wav(tmp, int(ms), kind)
+            _write_wav(tmp, int(ms), kind, int(self.behavior.get("extra_samples") or 0))
             os.replace(tmp, wav)
             items.append({"id": iid, "wav_path": str(wav), "sample_rate": SR})
             crash_after = self.behavior.get("crash_once_after")

@@ -11,7 +11,7 @@ import json
 import os
 import shutil
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -35,11 +35,13 @@ class CachedTake:
     path: Path
     duration_ms: int
     sample_rate: int
+    meta: dict[str, Any] = field(default_factory=dict[str, Any])
 
 
 class TTSCache:
-    def __init__(self, cache_root: Path) -> None:
-        self.dir = cache_root / "tts"
+    def __init__(self, cache_root: Path, name: str = "tts") -> None:
+        """``name`` picks the cache (``tts`` takes, ``fit`` fitted takes): own dir and staging."""
+        self.dir = cache_root / name
 
     @property
     def staging_dir(self) -> Path:
@@ -59,18 +61,27 @@ class TTSCache:
             data: dict[str, Any] = json.loads(meta.read_text("utf-8"))
             if wav.stat().st_size != int(data["size"]):
                 return None
-            return CachedTake(wav, int(data["duration_ms"]), int(data["sample_rate"]))
+            return CachedTake(
+                wav,
+                int(data["duration_ms"]),
+                int(data["sample_rate"]),
+                dict(data.get("meta") or {}),
+            )
         except (OSError, ValueError, KeyError, TypeError):
             return None
 
-    def put(self, key: str, src: Path, *, duration_ms: int, sample_rate: int) -> CachedTake:
-        wav, meta = self._paths(key)
+    def put(
+        self, key: str, src: Path, *, duration_ms: int, sample_rate: int,
+        meta: dict[str, Any] | None = None,
+    ) -> CachedTake:  # fmt: skip
+        wav, sidecar = self._paths(key)
         wav.parent.mkdir(parents=True, exist_ok=True)
         tmp = wav.with_name(f"{wav.name}.{os.getpid()}.partial")
         shutil.copyfile(src, tmp)
         os.replace(tmp, wav)
-        info = {"size": wav.stat().st_size, "duration_ms": duration_ms, "sample_rate": sample_rate}
-        tmp_meta = meta.with_name(f"{meta.name}.{os.getpid()}.partial")
+        info = {"size": wav.stat().st_size, "duration_ms": duration_ms,
+                "sample_rate": sample_rate, "meta": meta or {}}  # fmt: skip
+        tmp_meta = sidecar.with_name(f"{sidecar.name}.{os.getpid()}.partial")
         tmp_meta.write_text(json.dumps(info), encoding="utf-8")
-        os.replace(tmp_meta, meta)
-        return CachedTake(wav, duration_ms, sample_rate)
+        os.replace(tmp_meta, sidecar)
+        return CachedTake(wav, duration_ms, sample_rate, meta or {})

@@ -14,6 +14,7 @@ from babelith.application.events import emit_event
 from babelith.application.issues import list_issues
 from babelith.application.planning import STAGE_ORDER, is_dub_mode, plan_tasks, resolve_engines
 from babelith.application.tasks import update_job_completion
+from babelith.config.dub_params import validate_dub_params
 from babelith.config.settings import Profile, Settings, load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import new_id, utcnow_iso
@@ -213,6 +214,7 @@ def create_job(
         else {**glossary.model_dump(mode="json"), "content_hash": glossary.content_hash},
     }
     if is_dub_mode(str(req.mode)):
+        validate_dub_params(profile.params)
         voice_id = req.voice_id or profile.params.get("tts", {}).get("voice") or NO_VOICE
         snapshot["voice"] = resolve_voice(str(voice_id), engines["tts"], voices_dir)
         snapshot["adaptation"] = {"enabled": req.adaptation_enabled}
@@ -299,19 +301,19 @@ def cancel_job(session: Session, job_id: str) -> Job:
 
 
 def retry_job(session: Session, job_id: str, ws: Workspace | None = None) -> Job:
-    """Failed tasks go back to the queue; with ``ws``, so do succeeded ``tts`` batches whose
-    takes were deleted from the cache (the preview needs them again)."""
+    """Failed tasks go back to the queue; with ``ws``, so do succeeded ``tts`` and ``fit``
+    tasks whose audio was deleted from the caches (fit and mix need it again)."""
     job = get_job(session, job_id)
     if job.state != JobState.failed:
         raise JobConflict(f"retry só vale para job failed (atual: {job.state})")
     now = utcnow_iso()
     if ws is not None:
-        from babelith.application.expansion import tts_takes_intact
+        from babelith.application.expansion import outputs_intact
         from babelith.application.tasks import reset_tasks
 
         stale = [t for t in job_tasks(session, job.id)
-                 if t.stage == "tts" and t.state == TaskState.succeeded
-                 and not tts_takes_intact(session, ws, t)]  # fmt: skip
+                 if t.stage in ("tts", "fit") and t.state == TaskState.succeeded
+                 and not outputs_intact(session, ws, t)]  # fmt: skip
         reset_tasks(session, stale)
     for t in job_tasks(session, job.id):
         if t.state == TaskState.failed:

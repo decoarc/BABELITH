@@ -44,19 +44,23 @@ Os pesos precisam estar provisionados no workspace. O glossário vem do perfil; 
 
 Operação e issues: `docs/runbooks/m2-asr.md` (transcrição) e `docs/runbooks/m3-legendas.md` (tradução e legendas).
 
-## Fluxo (M4: prévia da dublagem PT-BR)
+## Fluxo (M4–M5: dublagem PT-BR e MKV)
 
 ```bash
 uv run babelith voices add minha-voz --audio ref.wav --text "<transcrição>" --consent "minha voz"
 uv run babelith voices calibrate minha-voz      # GPU: rode no seu terminal
-uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode audio --voice minha-voz
+uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode full --voice minha-voz
 uv run babelith worker run --until-idle
 uv run babelith dub show <job-id>
 uv run babelith dub edit <job-id> <fala> --text "..."   # só essa fala é sintetizada de novo
-uv run babelith export <job-id>                # legendas + <mídia>.pt-BR.dub-preview.wav
+uv run babelith jobs issues <job-id>          # blockers impedem o export
+uv run babelith jobs accept <job-id> <issue> --reason "..."   # aceita uma exceção
+uv run babelith export <job-id>                # MKV verificado + legendas + manifesto
 ```
 
-A adaptação usa um LLM local (llama.cpp) e o TTS padrão é o OmniVoice. Os pesos do OmniVoice são CC-BY-NC: uso pessoal apenas. A voz do professor nunca é extraída; a referência é sempre uma gravação autorizada. Runbook: `docs/runbooks/m4-dublagem.md`.
+No modo `full` o export gera um MKV com o vídeo copiado, o áudio original, a dublagem PT-BR (faixa padrão) e as legendas; no modo `audio`, a faixa dublada em FLAC. Nada é sobrescrito e a mídia original nunca é alterada.
+
+A adaptação usa um LLM local (llama.cpp) e o TTS padrão é o OmniVoice. Os pesos do OmniVoice são CC-BY-NC: uso pessoal apenas. A voz do professor nunca é extraída; a referência é sempre uma gravação autorizada. Runbooks: `docs/runbooks/m4-dublagem.md` (adaptação e TTS) e `docs/runbooks/m5-export.md` (encaixe, mixagem e export).
 
 ## Desenvolvimento
 

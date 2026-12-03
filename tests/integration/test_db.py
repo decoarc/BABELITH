@@ -8,7 +8,7 @@ from sqlalchemy.exc import IntegrityError
 
 from babelith.domain.ids import new_id, utcnow_iso
 from babelith.infrastructure.db.engine import downgrade, make_engine, session_scope, upgrade
-from babelith.infrastructure.db.models import Base, Job, MediaAsset, Task
+from babelith.infrastructure.db.models import Base, FitBudget, Job, MediaAsset, Task
 
 
 def _media(session_id: str = "med_x") -> MediaAsset:
@@ -161,3 +161,31 @@ def test_unit_edit_table_upgrade_and_downgrade(tmp_path: Path) -> None:
         names = set(inspect(c).get_table_names())
     eng.dispose()
     assert "unit_edit" not in names and "review_issue" in names
+
+
+def test_migration_0004_fit_budget(tmp_path: Path) -> None:
+    db = tmp_path / "f.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert "fit_budget" in set(inspect(c).get_table_names())
+    eng.dispose()
+    downgrade(db, "0003")
+    eng = make_engine(db)
+    with eng.connect() as c:
+        assert "fit_budget" not in set(inspect(c).get_table_names())
+    eng.dispose()
+    upgrade(db)
+    eng = make_engine(db)
+    with session_scope(eng) as s:
+        s.add(_media())
+        s.flush()
+        job = _job("med_x")
+        s.add(job)
+        s.flush()
+        s.add(FitBudget(job_id=job.id, unit_id="u1", round=1, budget_ms=900,
+                        created_at=utcnow_iso()))  # fmt: skip
+    with pytest.raises(IntegrityError), session_scope(eng) as s:
+        s.add(FitBudget(job_id=job.id, unit_id="u1", round=2, budget_ms=800,
+                        created_at=utcnow_iso()))  # fmt: skip
+    eng.dispose()

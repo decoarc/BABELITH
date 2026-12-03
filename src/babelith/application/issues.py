@@ -94,3 +94,26 @@ def clear_issues(session: Session, job_id: str, unit_key: str) -> int:
         session.delete(issue)
     session.flush()
     return len(found)
+
+
+def accept_issue(session: Session, job_id: str, issue_id: str, reason: str) -> ReviewIssue:
+    """Accept one issue as a reviewed exception (ADR 0007 §5): ``status=accepted`` with the
+    reason in ``resolution`` (DB and export manifest only, never in events), then recompute the
+    job state. Accepting an accepted issue changes nothing."""
+    from babelith.application.events import emit_event
+    from babelith.application.tasks import update_job_completion
+    from babelith.domain.errors import BabelithError, ErrorCode
+
+    issue = session.get(ReviewIssue, issue_id)
+    if issue is None or issue.job_id != job_id:
+        raise BabelithError(ErrorCode.INVALID_INPUT, f"issue não encontrada neste job: {issue_id}")
+    if issue.status == "accepted":
+        return issue
+    reason = reason.strip()
+    if not reason:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "informe o motivo da aceitação (--reason)")
+    issue.status, issue.resolution, issue.updated_at = "accepted", reason, utcnow_iso()
+    emit_event(session, job_id, "issue_accepted", {"issue_id": issue.id, "code": issue.code})
+    session.flush()
+    update_job_completion(session, job_id)
+    return issue

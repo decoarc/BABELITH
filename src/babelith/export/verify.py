@@ -1,8 +1,10 @@
 """Export verification helpers."""
 
+import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any, cast
 
 from babelith.media.ffprobe import FFmpegError
 
@@ -40,3 +42,30 @@ def video_packet_hash(path: Path) -> str:
 
 def duration_within(dub_ms: int, original_ms: int, tolerance_ms: int = 100) -> bool:
     return abs(dub_ms - original_ms) <= tolerance_ms
+
+
+def stream_duration_ms(raw_stream: dict[str, Any]) -> int | None:
+    """Duration of one ffprobe stream: ``duration`` or the Matroska ``DURATION`` tag."""
+    d = raw_stream.get("duration")
+    if d not in (None, "N/A"):
+        return round(float(str(d)) * 1000)
+    tags: dict[str, Any] = raw_stream.get("tags") or {}
+    tag = next((str(v) for k, v in tags.items() if k.upper().startswith("DURATION")), None)
+    if tag is None:
+        return None
+    h, m, s = tag.split(":")
+    return round((int(h) * 3600 + int(m) * 60 + float(s)) * 1000)
+
+
+def chapter_count(path: Path) -> int:
+    args = ["ffprobe", "-v", "error", "-print_format", "json", "-show_chapters", str(path)]
+    proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    if proc.returncode != 0:
+        raise FFmpegError("ffprobe", proc.returncode, proc.stderr.decode("utf-8", "replace"))
+    data: dict[str, Any] = json.loads(proc.stdout.decode("utf-8"))
+    return len(data.get("chapters") or [])
+
+
+def raw_streams(raw: dict[str, Any]) -> list[dict[str, Any]]:
+    """The ``streams`` of ffprobe JSON, typed."""
+    return cast(list[dict[str, Any]], raw.get("streams") or [])

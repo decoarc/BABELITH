@@ -9,7 +9,7 @@ from typing import Any
 import typer
 from sqlalchemy.orm import Session
 
-from babelith.application.issues import list_issues
+from babelith.application.issues import accept_issue, list_issues
 from babelith.application.jobs import (
     JobRequest,
     cancel_job,
@@ -178,7 +178,7 @@ def issues_command(
             rows: list[dict[str, Any]] = [
                 {"id": i.id, "code": i.code, "severity": i.severity, "status": i.status,
                  "unit_key": i.unit_key, "start_ms": i.start_ms, "end_ms": i.end_ms,
-                 "message": i.message, "excerpt": i.excerpt}
+                 "message": i.message, "excerpt": i.excerpt, "resolution": i.resolution}
                 for i in list_issues(s, job_id, None if all_issues else "open")
             ]  # fmt: skip
     except BabelithError as e:
@@ -189,6 +189,28 @@ def issues_command(
     if not rows:
         typer.echo("nenhuma issue aberta")
     for r in rows:
-        typer.echo(f"{_hms(r['start_ms'])}  {r['severity']:8} {r['code']:26} {r['message']}")
+        mark = "" if r["status"] == "open" else f" [{r['status']}]"
+        typer.echo(f"{_hms(r['start_ms'])}  {r['severity']:8} {r['code']:26} {r['message']}{mark}")
+        typer.echo(f"          id: {r['id']}")
+        if r["resolution"]:
+            typer.echo(f"          motivo: {r['resolution']}")
         if r["excerpt"]:
             typer.echo(f"          » {r['excerpt']}")
+
+
+@jobs_app.command("accept")
+def accept_command(
+    ctx: typer.Context,
+    job_id: str,
+    issue_id: str,
+    reason: str = typer.Option(..., "--reason", help="Por que a exceção é aceitável."),
+) -> None:
+    """Aceita uma issue (blocker ou warning) como exceção revisada, com o motivo registrado."""
+    try:
+        with _ctx(ctx).session() as s:
+            get_job(s, job_id)
+            accept_issue(s, job_id, issue_id, reason)
+            state = get_job(s, job_id).state
+    except BabelithError as e:
+        fail(e)
+    typer.echo(f"{job_id}: {state}")

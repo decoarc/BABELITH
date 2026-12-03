@@ -3,20 +3,29 @@
 from __future__ import annotations
 
 import json
+import math
+import subprocess
 from pathlib import Path
 from typing import Any
+
+import soundfile as sf  # pyright: ignore[reportMissingTypeStubs]
 
 from babelith.adaptation.budget import estimate_ms, target_syllables
 from babelith.adaptation.prompt import ADAPT_PROMPT_V2, prompt_hash
 from babelith.application import stages as st
 from babelith.application.expansion import units_per_task
+from babelith.audio.fitops import apply_gain, level_gain_db, render_take
+from babelith.audio.loudness import build_loudnorm_args, measure_loudness
 from babelith.audio.qa import analyze_wav
 from babelith.audio.vad import speech_onsets
+from babelith.config.dub_params import fit_params, mix_params
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.dub.adapt_validate import AdaptVerdict, validate_adaptation, validate_ids
 from babelith.dub.cache import JsonCache, cache_key
 from babelith.dub.doc import DubDoc, DubUnit
-from babelith.dub.report import build_dub_report
+from babelith.dub.fit import FitInput, plan_fit
+from babelith.dub.fit_doc import FitDoc, FitItem
+from babelith.dub.report import build_dub_report, fit_block
 from babelith.dub.takes import Take, TakesDoc
 from babelith.dub.tts_cache import TTSCache, tts_cache_key
 from babelith.dub.utterances import (
@@ -39,7 +48,7 @@ from babelith.engines.contracts import (
 from babelith.infrastructure.db.models import Job
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError
-from babelith.timeline.placement import PlacedClip, render_timeline
+from babelith.timeline.placement import PlacedClip, ms_to_sample, render_timeline
 from babelith.translate.units import SentencesDoc, batch_ordinal
 from babelith.voices.profile import NO_VOICE, load_voice
 
@@ -48,6 +57,8 @@ UTTER_ALGO_VERSION = 2  # 2: records missing_translation
 ADAPT_ALGO_VERSION = 1
 TTS_ALGO_VERSION = 1
 PREVIEW_ALGO_VERSION = 1
+FIT_ALGO_VERSION = 2  # 2: ok takes cut to their planned slot
+MIX_ALGO_VERSION = 1
 PREVIEW_SR = 48_000
 
 
@@ -93,6 +104,9 @@ def run_plan_utterances(ctx: st.StageContext) -> st.StageOutcome:
 
 
 EDITS_PARAM = "_edits"  # injected by the worker: {unit_id: text} of this batch (never logged)
+# injected by the worker: {unit_id: {"budget_ms", "round"}} from automatic re-fit (ADR 0007 §3)
+FIT_PARAM = "_fit"
+INJECTED_PARAMS = ("behavior", EDITS_PARAM, FIT_PARAM)
 MAX_ADAPT_RETRIES = 2
 
 
@@ -140,6 +154,9 @@ def run_adapt(ctx: st.StageContext) -> st.StageOutcome:
     """
     doc, batch, ordinal = batch_utterances(ctx)
     p = ctx.params
+    overrides: dict[str, Any] = dict(p.get(FIT_PARAM) or {})
+    batch = [u.model_copy(update={"budget_ms": min(u.budget_ms, int(overrides[u.id]["budget_ms"]))})
+             if u.id in overrides else u for u in batch]  # fmt: skip
     rate = float(job_voice(ctx)["rate_sps"])
     edits: dict[str, str] = dict(p.get(EDITS_PARAM) or {})
     tolerance = float(p.get("tolerance", 1.05))
@@ -151,7 +168,7 @@ def run_adapt(ctx: st.StageContext) -> st.StageOutcome:
     model = _snap_model(ctx.job, "adapt")
     gl_hash = st._glossary_hash(ctx.job)  # pyright: ignore[reportPrivateUsage]
     cache = JsonCache(ctx.ws.cache_dir, "adapt")
-    engine_params = {k: v for k, v in p.items() if k not in ("behavior", EDITS_PARAM)}
+    engine_params = {k: v for k, v in p.items() if k not in INJECTED_PARAMS}
 
     def key_of(u: Utterance) -> str:
         before, after = neighbours(doc, u.id)
@@ -423,6 +440,190 @@ def run_tts(ctx: st.StageContext) -> st.StageOutcome:
     )  # fmt: skip
 
 
+FIT_SR = 48_000
+PEAK_CAP_DBFS = -1.0
+
+
+def _fit_inputs(
+    ctx: st.StageContext,
+) -> tuple[UtterancesDoc, dict[str, DubUnit], dict[str, Take]]:
+    path = ctx.inputs.get("utterances")
+    if path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ausentes")
+    doc = st._read_model(UtterancesDoc, path, "utterances")  # pyright: ignore[reportPrivateUsage]
+    units = {u.id: u for d in _batch_docs(ctx, "dub", DubDoc, "adaptação") for u in d.units}
+    takes = {k.id: k for d in _batch_docs(ctx, "takes", TakesDoc, "takes") for k in d.takes}
+    expected = {u.id for u in doc.utterances}
+    if set(takes) != expected or set(units) != expected:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "lotes de dublagem incompletos")
+    return doc, units, takes
+
+
+def _missing_take(ctx: st.StageContext, uid: str) -> BabelithError:
+    msg = f"take ausente no cache ({uid}): rode `babelith jobs retry {ctx.job.id}`"
+    return BabelithError(ErrorCode.INVALID_INPUT, msg)
+
+
+def run_fit(ctx: st.StageContext) -> st.StageOutcome:
+    """Fit every ok take into its window (spec §5.5, ADR 0007 §2): lead, bounded ``atempo``,
+    per-take level; fitted takes go to the content-addressed ``fit`` cache."""
+    doc, units, takes = _fit_inputs(ctx)
+    fp = fit_params(ctx.params)
+    rounds: dict[str, dict[str, int]] = dict(ctx.params.get(FIT_PARAM) or {})
+    inputs: list[FitInput] = []
+    for u in doc.utterances:
+        k = takes[u.id]
+        ok = k.status == "ok"
+        if ok and not Path(k.wav_path).is_file():
+            raise _missing_take(ctx, u.id)
+        inputs.append(FitInput(
+            id=u.id, start_ms=u.start_ms, window_start_ms=u.window_start_ms,
+            window_end_ms=u.window_end_ms, duration_ms=k.duration_ms if ok else 0, ok=ok,
+            estimated_ms=units[u.id].estimated_ms, target_ms=k.target_ms,
+        ))  # fmt: skip
+    by_id = {u.id: u for u in doc.utterances}
+    cache = TTSCache(ctx.ws.cache_dir, "fit")
+    work = ctx.work_dir / "fit"
+    work.mkdir(parents=True, exist_ok=True)
+    items: list[FitItem] = []
+    rendered = cached = 0
+    for p in plan_fit(inputs, fp.max_tempo):
+        u, k, d = by_id[p.id], takes[p.id], units[p.id]
+        wav, final, gain = "", 0, 0.0
+        if p.status != "failed":
+            # an ``ok`` take is cut to its planned slot: a few samples past a whole ms (24 kHz
+            # takes, atempo output) would otherwise spill into the next take (review M5 #1)
+            slot = None
+            if p.status == "ok":
+                slot = (ms_to_sample(p.placed_start_ms + p.final_ms, FIT_SR)
+                        - ms_to_sample(p.placed_start_ms, FIT_SR))  # fmt: skip
+            key = cache_key({"take": Path(k.wav_path).stem, "tempo": p.tempo,
+                             "rms": fp.rms_target_dbfs, "peak": PEAK_CAP_DBFS, "sr": FIT_SR,
+                             "frames": slot, "algo": FIT_ALGO_VERSION})  # fmt: skip
+            hit = cache.get(key)
+            if hit is None:
+                sped, leveled = work / f"{p.id}.tempo.wav", work / f"{p.id}.wav"
+                try:
+                    final = render_take(Path(k.wav_path), sped, p.tempo, FIT_SR)
+                except FFmpegError as e:
+                    raise BabelithError(
+                        ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou no take {p.id}: {e}"
+                    ) from e
+                gain = level_gain_db(sped, fp.rms_target_dbfs, PEAK_CAP_DBFS)
+                apply_gain(sped, leveled, gain, slot)
+                if slot is not None:
+                    final = min(final, p.final_ms)
+                hit = cache.put(key, leveled, duration_ms=final, sample_rate=FIT_SR,
+                                meta={"gain_db": gain})  # fmt: skip
+                sped.unlink(missing_ok=True)
+                leveled.unlink(missing_ok=True)
+                rendered += 1
+            else:
+                cached += 1
+            wav, final, gain = str(hit.path), hit.duration_ms, float(hit.meta.get("gain_db", 0.0))
+        overflow = (
+            max(0, p.placed_start_ms + final - u.window_end_ms) if p.status == "over_window" else 0
+        )
+        items.append(FitItem(
+            id=p.id, status=p.status, start_ms=u.start_ms, placed_start_ms=p.placed_start_ms,
+            window_start_ms=u.window_start_ms, window_end_ms=u.window_end_ms,
+            natural_ms=k.duration_ms if k.status == "ok" else 0, final_ms=final, tempo=p.tempo,
+            shift_ms=p.shift_ms, overflow_ms=overflow if p.status == "over_window" else 0,
+            gain_db=gain, squeeze=p.squeeze, wav_path=wav, budget_ms=d.budget_ms,
+            estimated_ms=d.estimated_ms,
+            adaptation_status=d.adaptation_status,
+            round=int(rounds.get(p.id, {}).get("round", 0)),
+        ))  # fmt: skip
+    out_doc = FitDoc(schema_version=1, max_tempo=fp.max_tempo, items=items,
+                     missing_translation=list(doc.missing_translation))  # fmt: skip
+    path = ctx.work_dir / "fit.json"
+    path.write_text(out_doc.model_dump_json(), encoding="utf-8")
+    return st.StageOutcome(
+        [("fit", path, "dub_fit", "json")],
+        {"items": len(items), "rendered": rendered, "cached": cached,
+         "over_window": sum(i.status == "over_window" for i in items),
+         "fast_speech": sum(i.squeeze is not None and i.squeeze > fp.max_tempo for i in items),
+         "tempo_applied": sum(i.tempo > 1.0 for i in items),
+         "shifted": sum(i.shift_ms > 0 for i in items)},
+    )  # fmt: skip
+
+
+def _ffmpeg(args: list[str], what: str) -> None:
+    proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace")[-400:]
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou ({what}): {err}")
+
+
+def _frames(path: Path) -> int:
+    return int(sf.info(str(path)).frames)
+
+
+def run_mix(ctx: st.StageContext) -> st.StageOutcome:
+    """The dub track (ADR 0007 §4): every fitted take at its placed start on a 48 kHz timeline
+    as long as the source audio, then two-pass ``loudnorm`` to a stereo FLAC. A track with no
+    audible take is written as silence (no loudnorm on ``-inf``)."""
+    path, fit_path = ctx.inputs.get("utterances"), ctx.inputs.get("fit")
+    if path is None or fit_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ou encaixe ausentes")
+    doc = st._read_model(UtterancesDoc, path, "utterances")  # pyright: ignore[reportPrivateUsage]
+    fit = st._read_model(FitDoc, fit_path, "encaixe")  # pyright: ignore[reportPrivateUsage]
+    mp = mix_params(ctx.params)
+    sr = mp.sample_rate
+    clips: list[PlacedClip] = []
+    for i in fit.items:
+        if not i.wav_path:
+            continue
+        if not Path(i.wav_path).is_file():
+            raise _missing_take(ctx, i.id)
+        clips.append(PlacedClip(i.id, i.placed_start_ms, Path(i.wav_path)))
+    mono = ctx.work_dir / "dub_mono.wav"
+    timeline = render_timeline(clips, doc.audio_duration_ms, mono, sample_rate=sr)
+    try:
+        stats = measure_loudness(mono, mp.loudness_lufs, mp.true_peak_dbtp, mp.lra)
+    except FFmpegError as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou (loudness): {e}") from e
+    track = ctx.work_dir / "dub_track.flac"
+    normalized = math.isfinite(stats.input_i)
+    if normalized:
+        args = build_loudnorm_args(mono, track, stats, i=mp.loudness_lufs, tp=mp.true_peak_dbtp,
+                                   lra=mp.lra, sample_rate=sr, channels=mp.channels,
+                                   codec="flac")  # fmt: skip
+    else:
+        args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i",
+                str(mono), "-ac", str(mp.channels), "-ar", str(sr), "-c:a", "flac",
+                "-sample_fmt", "s16", str(track)]  # fmt: skip
+    _ffmpeg(args, "loudnorm" if normalized else "faixa silenciosa")
+    if _frames(track) != timeline.total_samples:
+        msg = f"a faixa dublada tem {_frames(track)} amostras; esperado {timeline.total_samples}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg)
+    out_i = out_tp = None
+    if normalized:
+        final = measure_loudness(track, mp.loudness_lufs, mp.true_peak_dbtp, mp.lra)
+        out_i, out_tp = final.input_i, final.input_tp
+    units = [u for d in _batch_docs(ctx, "dub", DubDoc, "adaptação") for u in d.units]
+    takes = [k for d in _batch_docs(ctx, "takes", TakesDoc, "takes") for k in d.takes]
+    report = build_dub_report(doc, units, takes)
+    block = fit_block(fit)
+    report.update({
+        "over_window": block["over_window"], "fit": block,
+        "loudness": {"input_i": stats.input_i if normalized else None, "output_i": out_i,
+                     "output_tp": out_tp, "target_i": mp.loudness_lufs,
+                     "target_tp": mp.true_peak_dbtp, "normalized": normalized},
+        "overlaps": len(timeline.overlaps), "truncated": len(timeline.truncated),
+        "sample_rate": sr, "channels": mp.channels, "duration_ms": doc.audio_duration_ms,
+    })  # fmt: skip
+    mono.unlink(missing_ok=True)
+    report_path = ctx.work_dir / "dub_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return st.StageOutcome(
+        [("dub_track", track, "dub_track", "flac"),
+         ("dub_report", report_path, "dub_report", "json")],
+        {"takes": len(clips), "overlaps": len(timeline.overlaps), "normalized": normalized,
+         "over_window": block["over_window"]},
+    )  # fmt: skip
+
+
 def _batch_docs(ctx: st.StageContext, role: str, model: Any, what: str) -> list[Any]:
     keys = sorted(k for k in ctx.inputs if k.startswith(f"{role}@"))
     return [st._read_model(model, ctx.inputs[k], what) for k in keys]  # pyright: ignore[reportPrivateUsage]
@@ -478,16 +679,22 @@ DUB_EXECUTORS: dict[str, st.StageExecutor] = {
     "adapt": run_adapt,
     "tts": run_tts,
     "build_dub_preview": run_build_dub_preview,
+    "fit": run_fit,
+    "mix": run_mix,
 }
 DUB_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "plan_utterances": frozenset({"utterances"}),
     "adapt": frozenset({"dub"}),
     "tts": frozenset({"takes"}),
     "build_dub_preview": frozenset({"dub_preview", "dub_report"}),
+    "fit": frozenset({"fit"}),
+    "mix": frozenset({"dub_track", "dub_report"}),
 }
 DUB_ALGO_VERSIONS: dict[str, int] = {
     "plan_utterances": UTTER_ALGO_VERSION,
     "adapt": ADAPT_ALGO_VERSION,
     "tts": TTS_ALGO_VERSION,
     "build_dub_preview": PREVIEW_ALGO_VERSION,
+    "fit": FIT_ALGO_VERSION,
+    "mix": MIX_ALGO_VERSION,
 }
