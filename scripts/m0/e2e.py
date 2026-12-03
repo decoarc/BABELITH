@@ -27,7 +27,7 @@ import tts_compare
 from common import M0Context, ensure_ffmpeg_on_path
 
 from babelith.bench.records import RunRecord, compute_rtf
-from babelith.export.mux import SubtitleTrack, mux
+from babelith.export.mux import SubtitleTrack, mux, plan_mux
 from babelith.export.verify import duration_within, video_packet_hash
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError, ProbeResult, probe, select_audio_stream
@@ -149,9 +149,12 @@ def main(argv: list[str] | None = None) -> None:
     p = probe(excerpt)
     stream = select_audio_stream(p)
     out_mkv = run_dir / f"{a.sample}_dublado.mkv"
-    mux(excerpt, stream.index, run_dir / "dub_ptbr.wav",
-        [SubtitleTrack(orig_srt, ISO639_2.get(lang, "und"), "Original"),
-         SubtitleTrack(pt_srt, "por", "PT-BR")], out_mkv, ISO639_2.get(lang))  # fmt: skip
+    # dub offset 0: the M0 clips were already placed on the media timeline
+    plan = plan_mux(p, excerpt, stream.index, run_dir / "dub_ptbr.wav",
+                    [SubtitleTrack(orig_srt, ISO639_2.get(lang, "und"), "Original"),
+                     SubtitleTrack(pt_srt, "por", "PT-BR")], "flac",
+                    0, lang)  # fmt: skip
+    mux(plan, out_mkv)
     stage_s["timeline_mux"] = time.perf_counter() - t
 
     checks = {
