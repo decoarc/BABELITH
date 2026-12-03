@@ -44,6 +44,7 @@ BACKOFF_S = (5.0, 15.0)
 _TERMINAL_JOB = {
     JobState.completed, JobState.completed_with_warnings, JobState.cancelled, JobState.failed,
 }  # fmt: skip
+_FINISHED_JOB = {JobState.completed, JobState.completed_with_warnings}
 _OPEN_TASK = {TaskState.pending, TaskState.ready, TaskState.running, TaskState.retry_wait}
 _TERMINAL_TASK = {TaskState.succeeded, TaskState.failed, TaskState.cancelled}
 
@@ -508,7 +509,8 @@ def requeue_corrupt(session: Session, task: Task, n_outputs: int, *, finished: b
 def _sample_finished(
     session: Session, ws: Workspace, sample: float, max_bytes: int, rng: random.Random
 ) -> tuple[int, int]:
-    """Hash a random sample of the artifacts of finished jobs, within ``max_bytes``."""
+    """Hash a random sample of the artifacts of completed jobs, within ``max_bytes``. Cancelled
+    and failed jobs are left alone: requeueing would revive a job the user stopped."""
     if sample <= 0 or max_bytes <= 0:
         return 0, 0
     rows = session.execute(
@@ -516,7 +518,7 @@ def _sample_finished(
         .join(TaskOutput, TaskOutput.artifact_id == Artifact.id)
         .join(Task, Task.id == TaskOutput.task_id)
         .join(Job, Job.id == Task.job_id)
-        .where(Job.state.in_(list(_TERMINAL_JOB)), Task.state == TaskState.succeeded)
+        .where(Job.state.in_(list(_FINISHED_JOB)), Task.state == TaskState.succeeded)
         .order_by(Artifact.id, Task.id)
     ).all()
     owners: dict[str, list[str]] = {}

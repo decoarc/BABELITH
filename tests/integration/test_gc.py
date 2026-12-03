@@ -187,3 +187,20 @@ def test_verify_all_requeues_when_asked(db_session: Session, ws: Workspace, task
     rep = verify_all(db_session, ws, requeue=True)
     assert rep.bad == [art.id] and task.state == "ready"
     assert db_session.scalars(select(Task).where(Task.id == task.id)).one().state == "ready"
+
+
+@pytest.mark.parametrize("stopped", ["cancelled", "failed"])
+def test_verify_apply_never_revives_a_stopped_job(
+    db_session: Session, ws: Workspace, task: Task, stopped: str
+) -> None:
+    from babelith.infrastructure.db.models import Job
+
+    job = db_session.get(Job, task.job_id)
+    assert job is not None
+    job.state = stopped  # pyright: ignore[reportAttributeAccessIssue]
+    job.desired_state = "cancelled" if stopped == "cancelled" else "active"  # pyright: ignore[reportAttributeAccessIssue]
+    art = make_artifact(db_session, ws, b"good", task=task)
+    artifact_path(ws, art).write_bytes(b"bad!")
+    rep = verify_all(db_session, ws, requeue=True)
+    assert rep.bad == [art.id]  # still reported
+    assert job.state == stopped and task.state == "succeeded"  # but left as the user left it

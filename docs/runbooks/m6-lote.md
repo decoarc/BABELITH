@@ -56,6 +56,8 @@ uv run babelith gc --verify        # confere o hash de todos os artefatos refere
 uv run babelith gc --verify --apply  # e reprocessa as tasks dos inválidos
 ```
 
+Jobs `failed` e `cancelled` com artefato inválido só aparecem no relatório: nunca voltam à fila sozinhos (use `jobs retry`).
+
 | Categoria | O que é |
 |---|---|
 | `orphan_artifact` | artefato que nenhuma task referencia |
@@ -75,7 +77,7 @@ Ao iniciar, o worker:
 1. encerra runtimes órfãos;
 2. devolve à fila as tasks que estavam rodando;
 3. confere os hashes dos jobs em aberto;
-4. confere uma amostra de `recovery_verify_sample` (2 %) dos artefatos de jobs concluídos, até `recovery_verify_max_mb` (2 GB).
+4. confere uma amostra de `recovery_verify_sample` (2 %) dos artefatos de jobs concluídos (nunca de jobs `failed` ou `cancelled`), até `recovery_verify_max_mb` (2 GB).
 
 Um artefato corrompido faz a task e as dependentes rodarem de novo. Um job concluído nessa situação volta para `queued`, e os exports já gerados não são tocados.
 

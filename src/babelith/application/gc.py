@@ -36,8 +36,8 @@ CATEGORIES: tuple[GcCategory, ...] = (
 )  # fmt: skip
 CACHE_KINDS = ("tts", "fit")  # take caches; cache/adapt keys are not recorded in outputs
 DOC_TYPES = ("dub_takes", "dub_fit")  # outputs whose items carry ``wav_path``
-_FINISHED = {JobState.completed, JobState.completed_with_warnings, JobState.failed,
-             JobState.cancelled, JobState.needs_review}  # fmt: skip
+_FINISHED = {JobState.completed, JobState.completed_with_warnings, JobState.needs_review}
+_STOPPED = {JobState.failed, JobState.cancelled}  # reported, never revived (``jobs retry``)
 
 
 @dataclass(frozen=True)
@@ -262,7 +262,8 @@ def _prune_empty_dirs(base: Path) -> None:
 
 # ---------------------------------------------------------------------------- verify
 def verify_all(session: Session, ws: Workspace, *, requeue: bool) -> VerifyReport:
-    """Hash every referenced artifact. With ``requeue``, redo the tasks that own a bad one."""
+    """Hash every referenced artifact. With ``requeue``, redo the tasks that own a bad one,
+    except in failed or cancelled jobs: those stay as the user left them."""
     rep = VerifyReport()
     arts = session.scalars(
         select(Artifact).join(TaskOutput, TaskOutput.artifact_id == Artifact.id).distinct()
@@ -281,6 +282,8 @@ def verify_all(session: Session, ws: Workspace, *, requeue: bool) -> VerifyRepor
         ).all()
         for task in owners:
             job = session.get(Job, task.job_id)
-            requeue_corrupt(session, task, 1, finished=job is not None and job.state in _FINISHED)
+            if job is None or job.state in _STOPPED:
+                continue
+            requeue_corrupt(session, task, 1, finished=job.state in _FINISHED)
     session.flush()
     return rep

@@ -362,3 +362,21 @@ def test_recovery_respects_max_bytes(db_session: Session, ws: Workspace) -> None
         finished_job(db_session, ws, str(i + 3) * 64, payload=b"x" * 1000)
     rep = recover(db_session, ws, "wks_new", sample=1.0, max_bytes=2200, rng=random.Random(0))
     assert rep.sampled_artifacts == 2 and rep.corrupt_finished == 0
+
+
+def test_recovery_sampling_never_revives_a_cancelled_job(
+    db_session: Session, ws: Workspace
+) -> None:
+    job = new_job(db_session, sha="9" * 64)
+    task = tasks_of(db_session, job)["extract_audio"]
+    c = start_task(db_session, ws, task.id, "w", EXE, utcnow())
+    assert c is not None
+    out = write(c.work_dir / "a.bin", b"audio")
+    commit_task(db_session, ws, c, [("extract_audio", out, "audio_pcm16k", "bin")], "fp_c", {})
+    cancel_job(db_session, job.id)
+    assert job.state == "cancelled"
+    art = db_session.scalars(select(Artifact).where(Artifact.type == "audio_pcm16k")).one()
+    artifact_path(ws, art).write_bytes(b"corrompido")
+    rep = recover(db_session, ws, "wks_new", sample=1.0, max_bytes=10**9, rng=random.Random(0))
+    assert rep.sampled_artifacts == 0 and rep.corrupt_finished == 0
+    assert job.state == "cancelled" and job.desired_state != "active"
