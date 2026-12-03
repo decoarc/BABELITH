@@ -369,3 +369,33 @@ def test_dub_job_invalid_fit_params_is_exit2(
     with pytest.raises(BabelithError) as e:
         create_job(db_session, _dub_req(m.id), profiles, registry, Settings())
     assert e.value.code is ErrorCode.INVALID_INPUT
+
+
+def test_set_job_priority_validates_range(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    from babelith.application.jobs import set_job_priority
+
+    m = make_media(db_session)
+    job, _ = _create(db_session, registry, _req(m.id))
+    for bad in (101, -101):
+        with pytest.raises(BabelithError) as e:
+            set_job_priority(db_session, job.id, bad)
+        assert e.value.code == ErrorCode.INVALID_INPUT
+    assert set_job_priority(db_session, job.id, 50).priority == 50
+    with pytest.raises(BabelithError):
+        set_job_priority(db_session, "job_missing", 1)
+
+
+def test_create_job_stores_priority_without_changing_the_request_hash(
+    db_session: Session, registry: dict[str, EngineDescriptor]
+) -> None:
+    from dataclasses import replace
+
+    m = make_media(db_session)
+    a, _ = _create(db_session, registry, _req(m.id, key="k0"))
+    b, _ = _create(db_session, registry, replace(_req(m.id, key="k9"), priority=9))
+    assert a.priority == 0 and b.priority == 9
+    assert a.request_hash != b.request_hash  # priority is part of a non-default request
+    c, created = _create(db_session, registry, replace(_req(m.id, key="k0"), priority=0))
+    assert not created and c.id == a.id

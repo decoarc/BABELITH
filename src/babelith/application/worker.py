@@ -94,15 +94,15 @@ def load_key(desc: EngineDescriptor, params: Mapping[str, Any]) -> str:
     return f"{desc.engine_id}:{sha256_hex(canonical_json(load))[:16]}"
 
 
-def _urgency(tj: tuple[Task, Job]) -> tuple[int, str, str, str]:
+def _urgency(tj: tuple[Task, Job]) -> tuple[int, int, int, str, str]:
     task, job = tj
-    return (-task.priority, job.created_at, task.unit_key, task.created_at)
+    return (-job.priority, -task.priority, job.seq, task.unit_key, task.created_at)
 
 
 def choose_batch(
     ready: Sequence[tuple[Task, Job]], key_of: Callable[[Task, Job], str]
 ) -> str | None:
-    """Key of the most urgent ready task: priority desc, job FIFO, unit_key, task FIFO."""
+    """Key of the most urgent ready task: job priority, task priority, job seq, unit, task."""
     if not ready:
         return None
     return key_of(*min(ready, key=_urgency))

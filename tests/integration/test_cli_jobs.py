@@ -123,3 +123,34 @@ def test_jobs_accept_exit_codes(tmp_path: Path) -> None:
     assert json.loads(_run(ws, "jobs", "issues", job_id, "--json")[1]) == []
     (acc,) = json.loads(_run(ws, "jobs", "issues", job_id, "--all", "--json")[1])
     assert (acc["status"], acc["resolution"]) == ("accepted", "revisado à mão")
+
+
+def test_jobs_priority_command(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--profile",
+                     "fake", "--priority", "3", "--json")  # fmt: skip
+    assert code == 0, out
+    job_id = json.loads(out)["id"]
+    code, out = _run(ws, "jobs", "priority", job_id, "7", "--json")
+    assert code == 0, out
+    assert json.loads(out) == {"id": job_id, "priority": 7}
+    code, out = _run(ws, "jobs", "priority", job_id, "500")
+    assert code == 2, out
+    code, out = _run(ws, "jobs", "priority", "job_missing", "1")
+    assert code == 2, out
+    code, out = _run(ws, "jobs", "list", "--json")
+    assert json.loads(out)[0]["priority"] == 7
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "en", "--profile",
+                     "fake", "--priority", "101")  # fmt: skip
+    assert code == 2, out
+
+
+def test_jobs_priority_accepts_negative_values(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--profile",
+                     "fake", "--priority", "-5", "--json")  # fmt: skip
+    assert code == 0, out
+    job_id = json.loads(out)["id"]
+    code, out = _run(ws, "jobs", "priority", job_id, "-20", "--json")
+    assert code == 0, out
+    assert json.loads(out)["priority"] == -20
