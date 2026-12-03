@@ -86,3 +86,13 @@ def test_never_beyond_max_tempo_nor_later_than_start(max_tempo: float) -> None:
         assert 1.0 <= p.tempo <= max_tempo
         assert p.placed_start_ms <= it.start_ms
         assert p.placed_start_ms >= it.window_start_ms
+
+
+def test_reduced_budget_always_below_the_estimate() -> None:
+    """Review M5 #2: a voice slower than its rate estimate overflows while the estimate still
+    fits the budget; the re-fit budget must drop below the estimate, or adapt passes the text
+    through untouched and the round is wasted."""
+    new = reduced_budget(2850, 3000, 4000, estimated_ms=2000)
+    assert new == 1500 and new < 2000
+    assert reduced_budget(950, 1000, 1500, estimated_ms=1200) == 633  # budget already smaller
+    assert reduced_budget(950, 1000, 1500, estimated_ms=0) == 633  # unknown estimate

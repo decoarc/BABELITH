@@ -29,6 +29,7 @@ class FitItem(_Doc):
     squeeze: float | None
     wav_path: str  # fitted take in the fit cache (absolute); "" unless ok/over_window
     budget_ms: int  # the budget the adaptation and the TTS used
+    estimated_ms: int = 0  # the dub text's duration estimate (0: unknown, older docs)
     adaptation_status: str
     round: int  # re-fit rounds this utterance went through
 

@@ -183,3 +183,59 @@ def test_fast_speech_warning(tmp_path: Path, audio_1min: Path) -> None:
         got = {(i.unit_key, i.code, i.severity) for i in list_issues(s, job_id)}
     assert all((f"fit:{i.id}", "DUB_FAST_SPEECH", "warning") in got for i in fast)
     assert not events(ctx, job_id, "refit")
+
+
+def test_fitted_takes_never_exceed_their_planned_slot(tmp_path: Path, audio_1min: Path) -> None:
+    """Review M5 #1: a 24 kHz take 11 samples (0.46 ms, rounded away) past a whole ms must not
+    spill past the slot the plan reserved; a take led or sped up to end exactly at its window
+    end would otherwise overlap the next take by a few samples (a phantom overlap in the mix
+    that no issue explains)."""
+    from babelith.timeline.placement import ms_to_sample
+
+    ctx = make_ctx(tmp_path, tts={"rate_sps": 1.5, "extra_samples": 11})
+    job_id = create(ctx, audio_1min)
+    run(ctx)
+    items = fit_doc(ctx, job_id).items
+    ok = [i for i in items if i.status == "ok"]
+    assert ok
+    for i in ok:  # within the slot the plan reserved up to the window end
+        cap = ms_to_sample(i.window_end_ms, 48000) - ms_to_sample(i.placed_start_ms, 48000)
+        assert sf.info(i.wav_path).frames <= cap, (i.id, sf.info(i.wav_path).frames, cap)
+    for prev, nxt in zip(items, items[1:], strict=False):
+        if prev.status != "ok" or not nxt.wav_path:
+            continue
+        end = ms_to_sample(prev.placed_start_ms, 48000) + sf.info(prev.wav_path).frames
+        assert end <= ms_to_sample(nxt.placed_start_ms, 48000), (prev.id, nxt.id)
+
+
+def test_accepted_fit_exception_follows_the_unit(tmp_path: Path, audio_1min: Path) -> None:
+    """Review M5 #3: an accepted DUB_OVER_WINDOW stays accepted while the unit still overflows
+    (never re-opened), and is dropped once the unit fits (never a stale manifest entry)."""
+    from babelith.application.edits import apply_dub_edit
+    from babelith.application.issues import accept_issue, list_issues
+
+    ctx = make_ctx(tmp_path, tts={"rate_sps": 1.0, "ignore_target": True})
+    job_id = create(ctx, audio_1min, adaptation_enabled=False)
+    run(ctx)
+    over = [i for i in fit_doc(ctx, job_id).items if i.status == "over_window"]
+    assert len(over) >= 2
+    a, b = over[0], over[-1]
+
+    def fit_issues(status: str) -> list[tuple[str, str]]:
+        with ctx.session() as s:
+            return [(i.unit_key, i.code) for i in list_issues(s, job_id, status)
+                    if i.unit_key == f"fit:{a.id}" and i.code == "DUB_OVER_WINDOW"]  # fmt: skip
+
+    with ctx.session() as s:
+        (iss,) = [i for i in list_issues(s, job_id) if i.unit_key == f"fit:{a.id}"
+                  and i.code == "DUB_OVER_WINDOW"]  # fmt: skip
+        accept_issue(s, job_id, iss.id, "sobreposição curta")
+        apply_dub_edit(s, ctx.ws, job_id, b.id, "Ok.")
+    run(ctx)
+    assert fit_issues("open") == []
+    assert fit_issues("accepted") == [(f"fit:{a.id}", "DUB_OVER_WINDOW")]
+    with ctx.session() as s:
+        apply_dub_edit(s, ctx.ws, job_id, a.id, "Ok.")
+    run(ctx)
+    assert next(i for i in fit_doc(ctx, job_id).items if i.id == a.id).status == "ok"
+    assert fit_issues("open") == [] and fit_issues("accepted") == []

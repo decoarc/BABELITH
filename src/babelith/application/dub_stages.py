@@ -48,7 +48,7 @@ from babelith.engines.contracts import (
 from babelith.infrastructure.db.models import Job
 from babelith.media.extract import extract_audio
 from babelith.media.ffprobe import FFmpegError
-from babelith.timeline.placement import PlacedClip, render_timeline
+from babelith.timeline.placement import PlacedClip, ms_to_sample, render_timeline
 from babelith.translate.units import SentencesDoc, batch_ordinal
 from babelith.voices.profile import NO_VOICE, load_voice
 
@@ -57,7 +57,7 @@ UTTER_ALGO_VERSION = 2  # 2: records missing_translation
 ADAPT_ALGO_VERSION = 1
 TTS_ALGO_VERSION = 1
 PREVIEW_ALGO_VERSION = 1
-FIT_ALGO_VERSION = 1
+FIT_ALGO_VERSION = 2  # 2: ok takes cut to their planned slot
 MIX_ALGO_VERSION = 1
 PREVIEW_SR = 48_000
 
@@ -491,9 +491,15 @@ def run_fit(ctx: st.StageContext) -> st.StageOutcome:
         u, k, d = by_id[p.id], takes[p.id], units[p.id]
         wav, final, gain = "", 0, 0.0
         if p.status != "failed":
+            # an ``ok`` take is cut to its planned slot: a few samples past a whole ms (24 kHz
+            # takes, atempo output) would otherwise spill into the next take (review M5 #1)
+            slot = None
+            if p.status == "ok":
+                slot = (ms_to_sample(p.placed_start_ms + p.final_ms, FIT_SR)
+                        - ms_to_sample(p.placed_start_ms, FIT_SR))  # fmt: skip
             key = cache_key({"take": Path(k.wav_path).stem, "tempo": p.tempo,
                              "rms": fp.rms_target_dbfs, "peak": PEAK_CAP_DBFS, "sr": FIT_SR,
-                             "algo": FIT_ALGO_VERSION})  # fmt: skip
+                             "frames": slot, "algo": FIT_ALGO_VERSION})  # fmt: skip
             hit = cache.get(key)
             if hit is None:
                 sped, leveled = work / f"{p.id}.tempo.wav", work / f"{p.id}.wav"
@@ -504,7 +510,9 @@ def run_fit(ctx: st.StageContext) -> st.StageOutcome:
                         ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou no take {p.id}: {e}"
                     ) from e
                 gain = level_gain_db(sped, fp.rms_target_dbfs, PEAK_CAP_DBFS)
-                apply_gain(sped, leveled, gain)
+                apply_gain(sped, leveled, gain, slot)
+                if slot is not None:
+                    final = min(final, p.final_ms)
                 hit = cache.put(key, leveled, duration_ms=final, sample_rate=FIT_SR,
                                 meta={"gain_db": gain})  # fmt: skip
                 sped.unlink(missing_ok=True)
@@ -522,6 +530,7 @@ def run_fit(ctx: st.StageContext) -> st.StageOutcome:
             natural_ms=k.duration_ms if k.status == "ok" else 0, final_ms=final, tempo=p.tempo,
             shift_ms=p.shift_ms, overflow_ms=overflow if p.status == "over_window" else 0,
             gain_db=gain, squeeze=p.squeeze, wav_path=wav, budget_ms=d.budget_ms,
+            estimated_ms=d.estimated_ms,
             adaptation_status=d.adaptation_status,
             round=int(rounds.get(p.id, {}).get("round", 0)),
         ))  # fmt: skip

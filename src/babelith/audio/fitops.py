@@ -73,8 +73,9 @@ def level_gain_db(wav: Path, rms_target_dbfs: float, peak_cap_dbfs: float = -1.0
     return round(min(rms_target_dbfs - rms_db, peak_cap_dbfs - peak_db), 3)
 
 
-def apply_gain(src: Path, dst: Path, gain_db: float) -> None:
-    """PCM16 copy of ``src`` scaled by ``gain_db``, clipped to the int16 range."""
+def apply_gain(src: Path, dst: Path, gain_db: float, max_frames: int | None = None) -> None:
+    """PCM16 copy of ``src`` scaled by ``gain_db``, clipped to the int16 range; at most
+    ``max_frames`` frames (the slot the fit planned) when given."""
     if dst.exists():
         raise FileExistsError(str(dst))
     partial = _partial(dst)
@@ -89,10 +90,14 @@ def apply_gain(src: Path, dst: Path, gain_db: float) -> None:
                 str(partial), "w", samplerate=sr, channels=ch, subtype="PCM_16", format="WAV"
             ) as fout,
         ):
-            while True:
-                x = fin.read(sr * BLOCK_S, dtype="float64", always_2d=True)
+            left = max_frames if max_frames is not None else -1
+            while left != 0:
+                n = sr * BLOCK_S if left < 0 else min(sr * BLOCK_S, left)
+                x = fin.read(n, dtype="float64", always_2d=True)
                 if len(x) == 0:
                     break
+                if left > 0:
+                    left -= len(x)
                 fout.write(np.clip(x * g, -1.0, _INT16_MAX))
     except BaseException:
         partial.unlink(missing_ok=True)

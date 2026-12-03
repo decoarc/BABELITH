@@ -82,9 +82,12 @@ def plan_fit(items: Sequence[FitInput], max_tempo: float) -> list[FitPlacement]:
     return out
 
 
-def reduced_budget(budget_ms: int, window_ms: int, natural_ms: int) -> int:
-    """Budget for the next re-fit round: scaled by window / natural duration, never above the
-    current budget, never below 0."""
+def reduced_budget(budget_ms: int, window_ms: int, natural_ms: int, estimated_ms: int = 0) -> int:
+    """Budget for the next re-fit round: the smaller of the current budget and the text's
+    estimate (when known), scaled by window / natural duration; never above the current budget,
+    never below 0. Scaling the estimate keeps the new budget below it, so the adaptation
+    always shortens the text even when the voice is slower than its estimated rate."""
+    base = min(budget_ms, estimated_ms) if estimated_ms > 0 else budget_ms
     if natural_ms <= 0:
         return max(0, budget_ms)
-    return max(0, min(budget_ms, budget_ms * max(0, window_ms) // natural_ms))
+    return max(0, min(budget_ms, base * max(0, window_ms) // natural_ms))

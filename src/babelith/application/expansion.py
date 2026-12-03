@@ -36,6 +36,7 @@ from babelith.infrastructure.db.models import (
     Chunk,
     FitBudget,
     Job,
+    ReviewIssue,
     Task,
     TaskDependency,
     TaskOutput,
@@ -448,10 +449,28 @@ def sync_fit_issues(session: Session, ws: Workspace, fit_task: Task) -> int:
     skip = frozenset(i.id for i in refit_candidates(doc, _max_rounds(job)))
     _clear_fit_issues(session, job.id)
     specs = issues_from_fit(doc, skip)
+    # an accepted fit exception is identified by unit and code (its placement may move): it
+    # stays accepted while the unit still has that issue and is dropped once it no longer
+    # applies, so it is never re-opened nor left stale in the manifest (review M5 #3)
+    accepted = {(i.unit_key, i.code): i for i in session.scalars(select(ReviewIssue).where(
+        ReviewIssue.job_id == job.id, ReviewIssue.unit_key.like("fit:%"),
+        ReviewIssue.status == "accepted"))}  # fmt: skip
+    kept: set[tuple[str, str]] = set()
     for uid, spec in specs:
-        open_issue(session, job.id, unit_key=f"fit:{uid}", code=spec.code,
+        key = (f"fit:{uid}", spec.code)
+        prev = accepted.get(key)
+        if prev is not None:
+            prev.severity, prev.message, prev.excerpt = spec.severity, spec.message, spec.excerpt
+            prev.start_ms, prev.end_ms, prev.updated_at = spec.start_ms, spec.end_ms, utcnow_iso()
+            kept.add(key)
+            continue
+        open_issue(session, job.id, unit_key=key[0], code=spec.code,
                    severity=spec.severity, message=spec.message, excerpt=spec.excerpt,
                    start_ms=spec.start_ms, end_ms=spec.end_ms)  # fmt: skip
+    for key, issue in accepted.items():
+        if key not in kept:
+            session.delete(issue)
+    session.flush()
     return len(specs)
 
 
@@ -474,7 +493,9 @@ def apply_refit(session: Session, ws: Workspace, fit_task: Task) -> int:
     now = utcnow_iso()
     new_round = 0
     for i in items:
-        budget = reduced_budget(i.budget_ms, i.window_end_ms - i.window_start_ms, i.natural_ms)
+        budget = reduced_budget(
+            i.budget_ms, i.window_end_ms - i.window_start_ms, i.natural_ms, i.estimated_ms
+        )
         row = session.scalar(select(FitBudget).where(FitBudget.job_id == job.id,
                                                      FitBudget.unit_id == i.id))  # fmt: skip
         if row is None:
