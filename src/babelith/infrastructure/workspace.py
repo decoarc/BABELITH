@@ -118,3 +118,33 @@ class Workspace:
                   ws.exports_dir, ws.voices_dir, ws.models_dir, ws.cache_dir):  # fmt: skip
             d.mkdir(parents=True, exist_ok=True)
         return ws
+
+
+QUOTA_DIRS = ("artifacts", "cache", "tmp", "jobs")  # ADR 0008 §4: what the quota counts
+
+
+def _tree_bytes(root: Path) -> int:
+    total = 0
+    stack = [root]
+    while stack:
+        try:
+            it = os.scandir(stack.pop())
+        except OSError:
+            continue
+        with it:
+            for e in it:
+                try:
+                    if e.is_symlink() or is_reparse_point(Path(e.path)):
+                        continue
+                    if e.is_dir(follow_symlinks=False):
+                        stack.append(Path(e.path))
+                    elif e.is_file(follow_symlinks=False):
+                        total += e.stat(follow_symlinks=False).st_size
+                except OSError:
+                    continue
+    return total
+
+
+def workspace_usage_bytes(ws: Workspace) -> int:
+    """Bytes the quota counts: never exports, voices, models, db or logs."""
+    return sum(_tree_bytes(ws.root / d) for d in QUOTA_DIRS)

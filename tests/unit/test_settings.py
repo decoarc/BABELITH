@@ -48,3 +48,14 @@ def test_profiles_load() -> None:
         "tts": "fake_tts",
     }
     assert load_profile("balanced", PROFILES).stages["asr"] == "faster_whisper"
+
+
+def test_m6_defaults_and_bounds() -> None:
+    e = ExecutionSettings()
+    assert e.workspace_quota_mb is None and e.workspace_high_water == 0.9
+    assert e.recovery_verify_sample == 0.02 and e.recovery_verify_max_mb == 2048
+    assert e.gc_safety_hours == 24 and e.failed_tmp_retention_days == 7
+    for bad in ({"workspace_high_water": 0}, {"recovery_verify_sample": 1.5},
+                {"workspace_quota_mb": 0}, {"gc_safety_hours": -1}):  # fmt: skip
+        with pytest.raises(ValidationError):
+            ExecutionSettings.model_validate(bad)

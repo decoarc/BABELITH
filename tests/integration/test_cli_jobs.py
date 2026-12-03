@@ -202,3 +202,13 @@ def test_jobs_create_course_with_a_failed_item_exits_4(tmp_path: Path) -> None:
                      "fake", "--mode", "full", "--voice", "voz_inexistente", "--json")  # fmt: skip
     assert code == 4, out
     assert json.loads(out)["items"][0]["status"] == "failed"
+
+
+def test_worker_json_reports_the_suspended_reason(tmp_path: Path) -> None:
+    ws, _ = _ws_with_media(tmp_path)
+    (ws / "config.yaml").write_text(
+        "schema_version: 1\nexecution:\n  min_free_disk_mb: 0\n", encoding="utf-8"
+    )
+    code, out = _run(ws, "worker", "run", "--until-idle", "--json")
+    assert code == 0, out
+    assert json.loads(out)["suspended_reason"] is None
