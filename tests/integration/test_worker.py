@@ -373,3 +373,27 @@ def test_raising_the_quota_resumes(tmp_path: Path, audio_1min: Path) -> None:
     ctx.settings.execution.workspace_quota_mb = 10_000
     s = Worker(ctx, poll_s=0.1).run(until_idle=True)
     assert s.suspended_reason is None and job_state(ctx, job_id) == "completed"
+
+
+def test_changed_source_is_refused_even_on_a_cache_hit(tmp_path: Path, audio_1min: Path) -> None:
+    """Spec §8.3: never reuse cache when the original changed (the extract_audio cache hit
+    used to skip the source check)."""
+    from babelith.domain.states import JobMode
+
+    ctx = make_ctx(tmp_path)
+    media_copy = tmp_path / "aula cópia.mkv"
+    shutil.copy(audio_1min, media_copy)
+    (first,) = import_and_create(ctx, media_copy)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, first) == "completed"
+    with media_copy.open("ab") as f:
+        f.write(b"\0")
+    reg = load_registry(ctx.engines_path)
+    with ctx.session() as s:
+        media_id = s.get(Job, first).media_id  # type: ignore[union-attr]
+        req = JobRequest(media_id, "en", "en", JobMode.subtitles, "fake", None)
+        second = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, second) == "failed"
+    with ctx.session() as s:
+        assert "mudou" in (s.get(Job, second).last_error or "")  # type: ignore[union-attr]

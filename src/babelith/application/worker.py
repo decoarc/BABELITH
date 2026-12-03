@@ -444,6 +444,8 @@ class Worker:
                 model=(model["model_id"], model["model_revision"]) if model else None,
             )  # fmt: skip
             roles = STAGE_OUTPUT_ROLES.get(task.stage, frozenset())
+            if task.stage == "extract_audio":
+                stages_mod.ensure_source_unchanged(media)
             if try_cache_hit(s, ws, claim, fp, roles):
                 return None
             return task, job, media, params, ins, chunk, fp

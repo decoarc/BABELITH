@@ -121,13 +121,20 @@ def stage_inputs(session: Session, ws: Workspace, task: Task) -> dict[str, tuple
     return out
 
 
-def run_extract_audio(ctx: StageContext) -> StageOutcome:
-    src = Path(ctx.media.canonical_path)
-    if not src.is_file() or sha256_file(src) != ctx.media.sha256:
+def ensure_source_unchanged(media: MediaAsset) -> Path:
+    """The original as imported, or an actionable error (spec §8.3: never reuse cache when
+    the original changed). Checked before a cache hit too."""
+    src = Path(media.canonical_path)
+    if not src.is_file() or sha256_file(src) != media.sha256:
         raise BabelithError(
             ErrorCode.INVALID_INPUT,
             f"o arquivo original mudou ou foi movido desde a importação: reimporte ({src.name})",
         )
+    return src
+
+
+def run_extract_audio(ctx: StageContext) -> StageOutcome:
+    src = Path(ctx.media.canonical_path)  # unchanged: the worker checks it before the cache
     dst = ctx.work_dir / "audio_16k.wav"
     try:
         extract_audio(src, dst, ctx.media.audio_stream_index, 16_000, 1)
