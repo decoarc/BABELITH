@@ -36,6 +36,7 @@
 | Comando | Resultado |
 |---|---|
 | `uv run pytest -m "ffmpeg or not ffmpeg"` | **incompleto:** a execução completa foi interrompida pelo Claude Code por falta de memória do sistema (≈ 13 %, sem falhas até ali). Rodar no terminal do usuário. Os testes de cada task passaram isoladamente (ledger) |
+| `uv run pytest tests/unit tests/integration` (após a revisão final) | 752 passed, 1 skipped (symlink sem privilégio), 6 deselected (`ffmpeg`), exit 0 |
 | suíte completa anterior (após a Task 1) | 710 passed, 3 failed, 5 skipped; as 3 falhas foram corrigidas (2 testes do scheduler sem `seq`, teardown intermitente de `test_lock`) |
 | `uv run ruff check` / `ruff format --check` / `pyright` | exit 0 / exit 0 / 0 errors |
 
@@ -45,6 +46,7 @@
 - Runbook `docs/runbooks/m6-lote.md`.
 - Evidência do gate: `docs/benchmarks/M6.md`.
 - Bug corrigido: a checagem de origem alterada era pulada num cache hit do `extract_audio` (commit `2da7629`).
+- Revisão final (autorrevisão): a amostragem da recuperação e o `gc --verify --apply` podiam ressuscitar jobs `failed`/`cancelled`; corrigido (commit `2974ddf`).
 
 ## Próxima tarefa
 
