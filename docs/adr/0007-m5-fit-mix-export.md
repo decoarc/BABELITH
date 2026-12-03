@@ -89,3 +89,9 @@
    - MP4;
    - QA de outliers de pitch e energia;
    - retranscrição da dublagem (M8).
+
+## Emendas (revisão final do M5, 2026-12-02)
+
+- **§3, novo orçamento.** `budget_ms = floor(min(budget_atual, estimado) × janela ÷ duração_natural)`. Com o orçamento atual como base, uma voz mais lenta que o ritmo estimado estourava a janela com uma estimativa ainda dentro do orçamento: a adaptação passava o texto direto e a rodada era perdida. Partindo da estimativa, o novo orçamento fica sempre abaixo dela e o LLM encurta o texto. O `FitItem` passa a guardar `estimated_ms`.
+- **§2, passo 4.** O take `ok` encaixado é cortado para o slot planejado, em amostras. Takes de 24 kHz e a saída do `atempo` raramente têm um número inteiro de ms. Sem o corte, um take antecipado ou acelerado até o fim da janela invadia o seguinte em algumas amostras e criava uma sobreposição que nenhuma issue explicava. `FIT_ALGO_VERSION` = 2.
+- **§5, exceções do encaixe.** Uma exceção aceita em `fit:<fala>` é identificada pela unidade e pelo código, não pela posição. Ela continua aceita enquanto a fala tiver a issue, mesmo que a posição mude, e é apagada quando a fala passa a caber. Assim nunca fica obsoleta no manifesto.

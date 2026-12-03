@@ -5,7 +5,8 @@ Launcher ``core`` (reuses the core's PT-BR syllable counter). Writes a 24 kHz si
 given (``duration_control``; behaviour ``ignore_target: true`` disobeys it). Per-item
 injections, lists of item ids: ``empty_on`` (0 samples), ``clip_on`` (full-scale square),
 ``silent_on`` (zeros). ``extra_samples: k`` appends k samples to every non-empty take (a
-length that is not a whole number of ms, like a real 24 kHz engine). ``fail_attempts: n`` limits them to attempts ``0..n-1``.
+length that is not a whole number of ms, like a real 24 kHz engine).
+``fail_attempts: n`` limits them to attempts ``0..n-1``.
 ``crash_once_after: k`` kills the process after writing k takes (once per out_dir). The
 process-level behaviours of ``FakeASR`` (crash_on, fail_code_on, delay_ms, ...) apply too.
 """
