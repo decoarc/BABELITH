@@ -7,6 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 from babelith.dub.doc import DubUnit
+from babelith.dub.fit_doc import FitDoc
 from babelith.dub.takes import Take
 from babelith.dub.utterances import UtterancesDoc
 
@@ -57,4 +58,19 @@ def build_dub_report(
         "missing_translation": len(doc.missing_translation),
         "rate_sps": doc.rate_sps, "rate_calibrated": doc.rate_calibrated,
         "takes_cached": sum(k.cached for k in takes),
+    }  # fmt: skip
+
+
+def fit_block(fit: FitDoc) -> dict[str, Any]:
+    """How the takes were fitted (ADR 0007 §4): counts and tempo percentiles."""
+    placed = [i for i in fit.items if i.status in ("ok", "over_window")]
+    tempos = [i.tempo for i in placed]
+    return {
+        "tempo_applied": sum(i.tempo > 1.0 for i in placed),
+        "shifted": sum(i.shift_ms > 0 for i in placed),
+        "over_window": sum(i.status == "over_window" for i in placed),
+        "fast_speech": sum(i.squeeze is not None and i.squeeze > fit.max_tempo for i in fit.items),
+        "refit_units": sum(i.round > 0 for i in fit.items),
+        "tempo_p50": _r(percentile(tempos, 0.5)), "tempo_p90": _r(percentile(tempos, 0.9)),
+        "max_tempo": fit.max_tempo,
     }  # fmt: skip

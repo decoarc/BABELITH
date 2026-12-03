@@ -72,7 +72,7 @@ def _takes_docs(ws: Path, job_id: str) -> dict[str, TakesDoc]:
     return out
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
+@pytest.mark.xfail(strict=True, reason="dub track export: Task 7")
 def test_audio_mode_preview_export_and_edit(tmp_path: Path, audio_1min: Path) -> None:
     ws = tmp_path / "ws 明 ação"
     env = _env(_profiles(tmp_path))

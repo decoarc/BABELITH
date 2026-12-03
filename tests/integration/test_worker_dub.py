@@ -77,7 +77,6 @@ def deps_of(ctx: AppContext, task: Task) -> set[str]:
                              .where(TaskDependency.task_id == task.id)).all())  # fmt: skip
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_plan_expands_adapt_and_tts(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path)
     job_id = create(ctx, audio_1min)
@@ -92,8 +91,10 @@ def test_plan_expands_adapt_and_tts(tmp_path: Path, audio_1min: Path) -> None:
     assert [t.unit_key for t in adapt] == expected == [t.unit_key for t in tts]
     adapt_ids = {t.id for t in adapt}
     assert all(adapt_ids <= deps_of(ctx, t) for t in tts)  # every tts waits for every adapt
-    (prev,) = tasks(ctx, job_id, "build_dub_preview")
-    assert {t.id for t in tts} <= deps_of(ctx, prev)
+    (fit,) = tasks(ctx, job_id, "fit")
+    assert {t.id for t in tts} <= deps_of(ctx, fit)
+    (mix,) = tasks(ctx, job_id, "mix")
+    assert fit.id in deps_of(ctx, mix)
     (plan,) = tasks(ctx, job_id, "plan_utterances")
     assert {t.id for t in tasks(ctx, job_id, "translate")} <= deps_of(ctx, plan)
     assert plan.state == "succeeded" and plan.fingerprint
@@ -357,23 +358,20 @@ def test_tts_oom_fails_the_task_cleanly(tmp_path: Path, audio_1min: Path) -> Non
 def preview(ctx: AppContext, job_id: str) -> tuple[Path, dict[str, Any]]:
     import json
 
-    (t,) = tasks(ctx, job_id, "build_dub_preview")
-    return output(ctx, t, "dub_preview"), json.loads(
-        output(ctx, t, "dub_report").read_text("utf-8")
-    )
+    (t,) = tasks(ctx, job_id, "mix")
+    return output(ctx, t, "dub_track"), json.loads(output(ctx, t, "dub_report").read_text("utf-8"))
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
-def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
+def test_dub_track_and_report(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.audio.qa import analyze_wav
 
     ctx = make_ctx(tmp_path)
     job_id = create(ctx, audio_1min)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
-    wav, report = preview(ctx, job_id)
-    s = analyze_wav(wav)
-    assert s.sample_rate == 48_000 and s.channels == 1
-    assert abs(s.duration_ms - utterances(ctx, job_id).audio_duration_ms) <= 50
+    track, report = preview(ctx, job_id)
+    s = analyze_wav(track)
+    assert s.sample_rate == 48_000 and s.channels == 2
+    assert abs(s.duration_ms - utterances(ctx, job_id).audio_duration_ms) <= 1
     assert s.silence_ratio < 0.95  # takes were placed
     n = len(utterances(ctx, job_id).utterances)
     assert report["units"] == n and report["adaptation"]["passthrough"]["count"] == n
@@ -384,7 +382,6 @@ def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
         assert get_job(s2, job_id).state == "completed"  # only an info issue (voice)
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_tts_failure_puts_the_job_in_review(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path, tts={"silent_on": ["sen_00001"]})
     job_id = create(ctx, audio_1min)
@@ -403,7 +400,6 @@ def synthesized(ctx: AppContext, task: Task) -> int:
     return TakesDoc.model_validate_json(output(ctx, task, "takes").read_text("utf-8")).synthesized
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.application.edits import apply_dub_edit
 
@@ -414,7 +410,7 @@ def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) ->
     with ctx.session() as s:
         reset = apply_dub_edit(s, ctx.ws, job_id, target, "Fala nova e curta.")
     edited = next(t for t in tasks(ctx, job_id, "tts") if t.id in reset)
-    assert len(reset) == 3 and edited.state == "pending"
+    assert len(reset) == 4 and edited.state == "pending"  # adapt, tts, fit, mix
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     edited = next(t for t in tasks(ctx, job_id, "tts") if t.id == edited.id)
     assert edited.state == "succeeded" and synthesized(ctx, edited) == 1
@@ -433,7 +429,6 @@ def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) ->
     assert u.adaptation_status == "passthrough"
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.application.edits import apply_dub_edit
     from babelith.domain.errors import BabelithError
@@ -450,7 +445,7 @@ def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: P
     with ctx.session() as s, pytest.raises(BabelithError):
         apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "   ")
     with ctx.session() as s:
-        (t,) = [t for t in job_tasks(s, job_id) if t.stage == "build_dub_preview"]
+        (t,) = [t for t in job_tasks(s, job_id) if t.stage == "mix"]
         t.state = "running"
     with ctx.session() as s, pytest.raises(BabelithError) as e:
         apply_dub_edit(s, ctx.ws, job_id, "sen_00001", "x")
@@ -477,7 +472,6 @@ def test_crash_mid_batch_reuses_finished_takes(tmp_path: Path, audio_1min: Path)
     assert not list((ctx.ws.cache_dir / "tts" / "staging").glob("*.partial*"))
 
 
-@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_deleted_cache_recovers_with_jobs_retry(tmp_path: Path, audio_1min: Path) -> None:
     import shutil
 
@@ -494,7 +488,7 @@ def test_deleted_cache_recovers_with_jobs_retry(tmp_path: Path, audio_1min: Path
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     with ctx.session() as s:
         job = get_job(s, job_id)
-        if job.state == "failed":  # the preview found takes missing: `jobs retry` must recover
+        if job.state == "failed":  # fit found takes missing: `jobs retry` must recover
             assert "jobs retry" in (job.last_error or "")
             retry_job(s, job_id, ctx.ws)
     Worker(ctx, poll_s=0.1).run(until_idle=True)

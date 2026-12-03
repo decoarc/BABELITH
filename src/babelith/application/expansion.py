@@ -205,6 +205,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
             session.add(TaskDependency(task_id=preview.id, depends_on_task_id=t.id))
     if mix is not None and preview is not None and preview.stage == "fit":
         session.add(TaskDependency(task_id=mix.id, depends_on_task_id=preview.id))
+        for t in (*created["adapt"], *created["tts"]):  # the report counts both
+            session.add(TaskDependency(task_id=mix.id, depends_on_task_id=t.id))
     job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
     session.flush()
     return len(wanted) * 2

@@ -3,24 +3,29 @@
 from __future__ import annotations
 
 import json
+import math
+import subprocess
 from pathlib import Path
 from typing import Any
+
+import soundfile as sf  # pyright: ignore[reportMissingTypeStubs]
 
 from babelith.adaptation.budget import estimate_ms, target_syllables
 from babelith.adaptation.prompt import ADAPT_PROMPT_V2, prompt_hash
 from babelith.application import stages as st
 from babelith.application.expansion import units_per_task
 from babelith.audio.fitops import apply_gain, level_gain_db, render_take
+from babelith.audio.loudness import build_loudnorm_args, measure_loudness
 from babelith.audio.qa import analyze_wav
 from babelith.audio.vad import speech_onsets
-from babelith.config.dub_params import fit_params
+from babelith.config.dub_params import fit_params, mix_params
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.dub.adapt_validate import AdaptVerdict, validate_adaptation, validate_ids
 from babelith.dub.cache import JsonCache, cache_key
 from babelith.dub.doc import DubDoc, DubUnit
 from babelith.dub.fit import FitInput, plan_fit
 from babelith.dub.fit_doc import FitDoc, FitItem
-from babelith.dub.report import build_dub_report
+from babelith.dub.report import build_dub_report, fit_block
 from babelith.dub.takes import Take, TakesDoc
 from babelith.dub.tts_cache import TTSCache, tts_cache_key
 from babelith.dub.utterances import (
@@ -534,6 +539,82 @@ def run_fit(ctx: st.StageContext) -> st.StageOutcome:
     )  # fmt: skip
 
 
+def _ffmpeg(args: list[str], what: str) -> None:
+    proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", "replace")[-400:]
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou ({what}): {err}")
+
+
+def _frames(path: Path) -> int:
+    return int(sf.info(str(path)).frames)
+
+
+def run_mix(ctx: st.StageContext) -> st.StageOutcome:
+    """The dub track (ADR 0007 §4): every fitted take at its placed start on a 48 kHz timeline
+    as long as the source audio, then two-pass ``loudnorm`` to a stereo FLAC. A track with no
+    audible take is written as silence (no loudnorm on ``-inf``)."""
+    path, fit_path = ctx.inputs.get("utterances"), ctx.inputs.get("fit")
+    if path is None or fit_path is None:
+        raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ou encaixe ausentes")
+    doc = st._read_model(UtterancesDoc, path, "utterances")  # pyright: ignore[reportPrivateUsage]
+    fit = st._read_model(FitDoc, fit_path, "encaixe")  # pyright: ignore[reportPrivateUsage]
+    mp = mix_params(ctx.params)
+    sr = mp.sample_rate
+    clips: list[PlacedClip] = []
+    for i in fit.items:
+        if not i.wav_path:
+            continue
+        if not Path(i.wav_path).is_file():
+            raise _missing_take(ctx, i.id)
+        clips.append(PlacedClip(i.id, i.placed_start_ms, Path(i.wav_path)))
+    mono = ctx.work_dir / "dub_mono.wav"
+    timeline = render_timeline(clips, doc.audio_duration_ms, mono, sample_rate=sr)
+    try:
+        stats = measure_loudness(mono, mp.loudness_lufs, mp.true_peak_dbtp, mp.lra)
+    except FFmpegError as e:
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, f"FFmpeg falhou (loudness): {e}") from e
+    track = ctx.work_dir / "dub_track.flac"
+    normalized = math.isfinite(stats.input_i)
+    if normalized:
+        args = build_loudnorm_args(mono, track, stats, i=mp.loudness_lufs, tp=mp.true_peak_dbtp,
+                                   lra=mp.lra, sample_rate=sr, channels=mp.channels,
+                                   codec="flac")  # fmt: skip
+    else:
+        args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i",
+                str(mono), "-ac", str(mp.channels), "-ar", str(sr), "-c:a", "flac",
+                "-sample_fmt", "s16", str(track)]  # fmt: skip
+    _ffmpeg(args, "loudnorm" if normalized else "faixa silenciosa")
+    if _frames(track) != timeline.total_samples:
+        msg = f"a faixa dublada tem {_frames(track)} amostras; esperado {timeline.total_samples}"
+        raise BabelithError(ErrorCode.INVALID_OUTPUT, msg)
+    out_i = out_tp = None
+    if normalized:
+        final = measure_loudness(track, mp.loudness_lufs, mp.true_peak_dbtp, mp.lra)
+        out_i, out_tp = final.input_i, final.input_tp
+    units = [u for d in _batch_docs(ctx, "dub", DubDoc, "adaptação") for u in d.units]
+    takes = [k for d in _batch_docs(ctx, "takes", TakesDoc, "takes") for k in d.takes]
+    report = build_dub_report(doc, units, takes)
+    block = fit_block(fit)
+    report.update({
+        "over_window": block["over_window"], "fit": block,
+        "loudness": {"input_i": stats.input_i if normalized else None, "output_i": out_i,
+                     "output_tp": out_tp, "target_i": mp.loudness_lufs,
+                     "target_tp": mp.true_peak_dbtp, "normalized": normalized},
+        "overlaps": len(timeline.overlaps), "truncated": len(timeline.truncated),
+        "sample_rate": sr, "channels": mp.channels, "duration_ms": doc.audio_duration_ms,
+    })  # fmt: skip
+    mono.unlink(missing_ok=True)
+    report_path = ctx.work_dir / "dub_report.json"
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return st.StageOutcome(
+        [("dub_track", track, "dub_track", "flac"),
+         ("dub_report", report_path, "dub_report", "json")],
+        {"takes": len(clips), "overlaps": len(timeline.overlaps), "normalized": normalized,
+         "over_window": block["over_window"]},
+    )  # fmt: skip
+
+
 def _batch_docs(ctx: st.StageContext, role: str, model: Any, what: str) -> list[Any]:
     keys = sorted(k for k in ctx.inputs if k.startswith(f"{role}@"))
     return [st._read_model(model, ctx.inputs[k], what) for k in keys]  # pyright: ignore[reportPrivateUsage]
@@ -590,6 +671,7 @@ DUB_EXECUTORS: dict[str, st.StageExecutor] = {
     "tts": run_tts,
     "build_dub_preview": run_build_dub_preview,
     "fit": run_fit,
+    "mix": run_mix,
 }
 DUB_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "plan_utterances": frozenset({"utterances"}),
@@ -597,6 +679,7 @@ DUB_OUTPUT_ROLES: dict[str, frozenset[str]] = {
     "tts": frozenset({"takes"}),
     "build_dub_preview": frozenset({"dub_preview", "dub_report"}),
     "fit": frozenset({"fit"}),
+    "mix": frozenset({"dub_track", "dub_report"}),
 }
 DUB_ALGO_VERSIONS: dict[str, int] = {
     "plan_utterances": UTTER_ALGO_VERSION,

@@ -135,6 +135,17 @@ def dub_preview_path(session: Session, ws: Workspace, job: Job) -> Path | None:
     return path if path is not None and path.is_file() else None
 
 
+def dub_track_path(session: Session, ws: Workspace, job: Job) -> Path | None:
+    """The dub track (FLAC) of a dubbing job once ``mix`` succeeded (else None)."""
+    if not is_dub_mode(job.mode):
+        return None
+    mix = next((t for t in job_tasks(session, job.id) if t.stage == "mix"), None)
+    if mix is None or mix.state != "succeeded":
+        return None
+    path = task_output(session, ws, mix, "dub_track")
+    return path if path is not None and path.is_file() else None
+
+
 def missing_units(session: Session, job_id: str) -> int:
     """Open TRANSLATION_MISSING issues of the job (units left out of the target subtitles)."""
     return sum(1 for i in list_issues(session, job_id) if i.code == "TRANSLATION_MISSING")
