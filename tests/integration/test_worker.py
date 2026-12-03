@@ -292,3 +292,29 @@ def test_extract_audio_records_audio_meta(tmp_path: Path, video_delayed_audio: P
     assert meta["duration_ms"] == pytest.approx(2000, abs=20)
     assert meta["timeline_offset_ms"] == pytest.approx(1000, abs=50)
     assert meta["stream_index"] == 1
+
+
+def test_ready_sees_tasks_unblocked_in_the_same_call(tmp_path: Path, audio_1min: Path) -> None:
+    """A task whose dependencies just succeeded is ready in the same ``_ready`` call even when
+    the clock ticks between reads (the batch loop must not drop and reload its runtime)."""
+    from datetime import timedelta
+
+    from babelith.domain.ids import utcnow
+    from babelith.domain.states import TaskState
+
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, audio_1min)
+    t0 = utcnow()
+    ticks = iter(range(1, 1000))
+
+    def clock() -> Any:
+        return t0 + timedelta(milliseconds=next(ticks))  # 1 ms later on every read
+
+    w = Worker(ctx, poll_s=0.1, now=clock)
+    with ctx.session() as s:
+        first = next(t for t in job_tasks(s, job_id) if t.stage == "extract_audio")
+        nxt = next(t for t in job_tasks(s, job_id) if t.stage == "plan_chunks")
+        first.state = TaskState.succeeded
+        assert nxt.state == TaskState.pending
+    ready = {t.id for t, _ in w._ready()}  # pyright: ignore[reportPrivateUsage]
+    assert nxt.id in ready

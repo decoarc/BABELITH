@@ -134,9 +134,10 @@ class Worker:
 
     # ------------------------------------------------------------------ queue view
     def _ready(self, engine_id: str | None = None) -> list[tuple[Task, Job]]:
-        now_iso = to_iso(self.now())
+        now = self.now()  # one reading: a task readied here must pass the filter below
+        now_iso = to_iso(now)
         with self.ctx.session() as s:
-            refresh_readiness(s, self.now())
+            refresh_readiness(s, now)
             for job in s.scalars(
                 select(Job).where(Job.state.in_([JobState.pausing, JobState.cancelling]))
             ).all():
