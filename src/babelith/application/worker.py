@@ -205,7 +205,10 @@ class Worker:
 
     def _recover(self) -> RecoveryReport:
         with self.ctx.session() as s:
-            return recover(s, self.ctx.ws, self.session_id)
+            exe = self.ctx.settings.execution
+            return recover(s, self.ctx.ws, self.session_id, sample=exe.recovery_verify_sample,
+                           max_bytes=exe.recovery_verify_max_mb * 1024 * 1024,
+                           rng=self.rng)  # fmt: skip
 
     def run(self, until_idle: bool) -> WorkerSummary:
         suspended = False
