@@ -289,12 +289,17 @@ def test_tts_persistent_failure_is_a_blocker(tmp_path: Path, audio_1min: Path) -
 
 def test_tts_over_window_is_flagged(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path, tts={"rate_sps": 0.5})  # the voice is far slower than planned
+    set_params(ctx, "fit", max_fit_regenerations=0)  # keep the first-round takes
     job_id = create(ctx, audio_1min)
     Worker(ctx, poll_s=0.1).run(until_idle=True)
     got = takes(ctx, job_id)
     assert got and all(k.target_ms is None for k in got)  # estimates fit: no target sent
     assert all(k.over_window_ms == k.start_ms + k.duration_ms - k.window_end_ms > 0 for k in got)
-    assert ("DUB_OVER_WINDOW", "warning") in all_codes(ctx, job_id)
+    from babelith.application.issues import list_issues
+
+    with ctx.session() as s:  # the window is judged by fit now (ADR 0007 §3), not by tts
+        keys = {(i.unit_key.split(":")[0], i.code) for i in list_issues(s, job_id)}
+    assert ("tts", "DUB_OVER_WINDOW") not in keys and ("fit", "DUB_OVER_WINDOW") in keys
 
 
 def test_target_ms_sent_when_estimate_exceeds_budget(tmp_path: Path, audio_1min: Path) -> None:

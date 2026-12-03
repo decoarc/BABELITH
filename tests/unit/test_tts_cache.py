@@ -60,3 +60,11 @@ def test_named_cache_has_its_own_dir_and_staging(tmp_path: Path) -> None:
     take = fit.put(_key(), _wav(tmp_path / "x.wav"), duration_ms=500, sample_rate=24_000)
     assert take.path.parent.parent == tmp_path / "cache" / "fit"
     assert TTSCache(tmp_path / "cache").get(_key()) is None
+
+
+def test_meta_roundtrip(tmp_path: Path) -> None:
+    cache = TTSCache(tmp_path / "cache", "fit")
+    cache.put(_key(), _wav(tmp_path / "x.wav"), duration_ms=500, sample_rate=48_000,
+              meta={"gain_db": -3.5})  # fmt: skip
+    got = cache.get(_key())
+    assert got is not None and got.meta == {"gain_db": -3.5}

@@ -39,8 +39,9 @@ def _loudnorm(i: float, tp: float, lra: float) -> str:
 
 
 def measure_loudness(src: Path, i: float, tp: float, lra: float) -> LoudnessStats:
+    af = f"{_loudnorm(i, tp, lra)}:print_format=json"
     stderr = _run(["ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-n", "-i", str(src),
-                   "-af", f"{_loudnorm(i, tp, lra)}:print_format=json", "-f", "null", "-"])  # fmt: skip
+                   "-af", af, "-f", "null", "-"])  # fmt: skip
     start = stderr.rfind("{")
     end = stderr.rfind("}")
     if start < 0 or end < start:

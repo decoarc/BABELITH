@@ -83,9 +83,12 @@ def apply_gain(src: Path, dst: Path, gain_db: float) -> None:
     info = sf.info(str(src))
     sr, ch = int(info.samplerate), int(info.channels)
     try:
-        with sf.SoundFile(str(src)) as fin, sf.SoundFile(
-            str(partial), "w", samplerate=sr, channels=ch, subtype="PCM_16", format="WAV"
-        ) as fout:
+        with (
+            sf.SoundFile(str(src)) as fin,
+            sf.SoundFile(
+                str(partial), "w", samplerate=sr, channels=ch, subtype="PCM_16", format="WAV"
+            ) as fout,
+        ):
             while True:
                 x = fin.read(sr * BLOCK_S, dtype="float64", always_2d=True)
                 if len(x) == 0:

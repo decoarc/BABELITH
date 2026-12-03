@@ -2,7 +2,7 @@
 
 Launcher ``core`` (reuses the core's PT-BR syllable counter). Writes a 24 kHz sine per item:
 ``syllables / rate_sps`` seconds (behaviour ``rate_sps``, default 6.0), or ``target_ms`` when
-given (``duration_control``). Per-item
+given (``duration_control``; behaviour ``ignore_target: true`` disobeys it). Per-item
 injections, lists of item ids: ``empty_on`` (0 samples), ``clip_on`` (full-scale square),
 ``silent_on`` (zeros). ``fail_attempts: n`` limits them to attempts ``0..n-1``.
 ``crash_once_after: k`` kills the process after writing k takes (once per out_dir). The
@@ -62,7 +62,8 @@ class FakeTTS(FakeASR):
         for it in payload["items"]:
             iid = str(it["id"])
             rate = float(self.behavior.get("rate_sps") or FAKE_RATE_SPS)
-            ms = it.get("target_ms") or round(count_syllables_pt(it["text"]) / rate * 1000)
+            target = None if self.behavior.get("ignore_target") else it.get("target_ms")
+            ms = target or round(count_syllables_pt(it["text"]) / rate * 1000)
             kind = "tone"
             if self._hit("empty_on", iid, inject):
                 ms = 0

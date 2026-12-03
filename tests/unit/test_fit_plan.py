@@ -6,7 +6,8 @@ from babelith.dub.fit import FitInput, FitPlacement, plan_fit, reduced_budget
 def _in(id: str, start: int, ws: int, we: int, d: int, ok: bool = True, est: int = 0,
         target: int | None = None) -> FitInput:  # fmt: skip
     return FitInput(id=id, start_ms=start, window_start_ms=ws, window_end_ms=we,
-                    duration_ms=d if ok else 0, ok=ok, estimated_ms=est, target_ms=target)  # fmt: skip
+                    duration_ms=d if ok else 0, ok=ok, estimated_ms=est,
+                    target_ms=target)  # fmt: skip
 
 
 def _one(item: FitInput, max_tempo: float = 1.15) -> FitPlacement:

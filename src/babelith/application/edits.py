@@ -18,7 +18,7 @@ from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import utcnow_iso
 from babelith.domain.states import DesiredState, JobState, TaskState
 from babelith.dub.utterances import UtterancesDoc, dub_batch
-from babelith.infrastructure.db.models import Job, Task, UnitEdit
+from babelith.infrastructure.db.models import FitBudget, Job, Task, UnitEdit
 from babelith.infrastructure.workspace import Workspace
 from babelith.translate.units import batch_ordinal, batch_unit_key
 
@@ -47,6 +47,27 @@ def batch_edits(
     return {u.id: edits[u.id] for u in batch if u.id in edits}
 
 
+def job_fit_budgets(session: Session, job_id: str) -> dict[str, dict[str, int]]:
+    """Reduced budgets of the automatic re-fit rounds (ADR 0007 §3), by utterance id."""
+    rows = session.scalars(select(FitBudget).where(FitBudget.job_id == job_id)).all()
+    return {r.unit_id: {"budget_ms": r.budget_ms, "round": r.round} for r in rows}
+
+
+def batch_fit_budgets(
+    session: Session, job: Job, task: Task, inputs: dict[str, tuple[Path, str]]
+) -> dict[str, dict[str, int]]:
+    """Re-fit budgets of the units in ``task``'s batch (part of its fingerprint)."""
+    budgets = job_fit_budgets(session, job.id)
+    if not budgets or "utterances" not in inputs:
+        return {}
+    try:
+        doc = UtterancesDoc.model_validate_json(inputs["utterances"][0].read_text("utf-8"))
+    except (OSError, ValueError, ValidationError):
+        raise BabelithError(ErrorCode.INVALID_INPUT, "utterances ilegíveis") from None
+    batch = dub_batch(doc, batch_ordinal(task.unit_key), units_per_task(job, "utterances"))
+    return {u.id: budgets[u.id] for u in batch if u.id in budgets}
+
+
 def job_utterances(session: Session, ws: Workspace, job: Job) -> UtterancesDoc:
     plan = next((t for t in job_tasks(session, job.id) if t.stage == "plan_utterances"), None)
     if plan is None or plan.state != TaskState.succeeded:
@@ -64,8 +85,9 @@ def apply_dub_edit(
     session: Session, ws: Workspace, job_id: str, unit_id: str, text: str | None
 ) -> list[str]:
     """Set (``text``) or drop (``None``) the manual dub text of one utterance; its ``adapt`` and
-    ``tts`` batches and ``build_dub_preview`` go back to pending (only that take is
-    synthesized again: the others hit the TTS cache). Returns the reset task ids."""
+    ``tts`` batches, ``fit`` and ``mix`` (or a legacy ``build_dub_preview``) go back to pending
+    (only that take is synthesized again: the others hit the caches). The utterance's re-fit
+    budget is dropped: a new text starts from the planned budget. Returns the reset task ids."""
     job = get_job(session, job_id)
     if not is_dub_mode(job.mode):
         raise BabelithError(ErrorCode.INVALID_INPUT, "este job não tem dublagem (modo legendas)")
@@ -95,10 +117,15 @@ def apply_dub_edit(
                              created_at=utcnow_iso()))  # fmt: skip
     else:
         row.text, row.created_at = text, utcnow_iso()
+    budget = session.scalar(
+        select(FitBudget).where(FitBudget.job_id == job.id, FitBudget.unit_id == unit_id)
+    )
+    if budget is not None:
+        session.delete(budget)
     key = batch_unit_key(ids.index(unit_id) // units_per_task(job, "utterances"))
     reset = [t for t in tasks
              if (t.stage in ("adapt", "tts") and t.unit_key == key)
-             or t.stage == "build_dub_preview"]  # fmt: skip
+             or t.stage in ("build_dub_preview", "fit", "mix")]  # fmt: skip
     reset_tasks(session, reset)
     if job.state not in (JobState.paused, JobState.pausing):
         job.state = JobState.queued
