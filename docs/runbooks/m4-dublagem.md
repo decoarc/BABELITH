@@ -7,9 +7,9 @@ Nos modos `audio` e `full`, o pipeline do job é o do M3 seguido de:
    - Uma fala que cabe no orçamento passa direto (`passthrough`) e não chama o LLM.
    - As que não cabem são encurtadas, preservando números, negações e termos do glossário.
 3. `tts`: uma task por lote. Cada take é medido no core, e takes vazios, com clipping ou com mais de 50 % de silêncio são refeitos (no máximo 2 retries). Os takes ficam num cache endereçado pelo conteúdo.
-4. `build_dub_preview`: a prévia em WAV 48 kHz, com cada take no tempo de origem, e o `dub_report.json`.
+4. `fit` e `mix` (M5): o encaixe de cada take e a faixa dublada `dub_track.flac` com o `dub_report.json`. Veja `docs/runbooks/m5-export.md`.
 
-Fit, mix e MKV ficam para o M5. Para os detalhes, veja a ADR `docs/adr/0006-m4-dubbing.md`.
+Jobs criados antes do M5 mantêm `build_dub_preview`, a prévia em WAV 48 kHz, e o export dela. Para os detalhes, veja a ADR `docs/adr/0006-m4-dubbing.md`.
 
 ## Pré-requisitos
 
@@ -59,12 +59,12 @@ uv run babelith dub show <job_id> --unit sen_00012   # inclui a tradução e o t
 uv run babelith dub edit <job_id> sen_00012 --text "Texto novo, mais curto."
 uv run babelith worker run --until-idle          # sintetiza só a fala editada
 uv run babelith dub edit <job_id> sen_00012 --reset  # volta ao texto automático
-uv run babelith export <job_id>                  # legendas + <mídia>.pt-BR.dub-preview.wav
+uv run babelith export <job_id>                  # legendas + faixa dublada (M5: MKV no modo full)
 ```
 
 - **`--no-adaptation`:** desliga o LLM. Todas as falas ficam com a tradução fiel (`disabled`) e podem passar da janela.
 - **Edição:** uma fala editada (`manual`) nunca é sobrescrita pelo reprocessamento.
-  - O lote `adapt` e o lote `tts` dela voltam para a fila, junto com a prévia.
+  - O lote `adapt` e o lote `tts` dela voltam para a fila, junto com o `fit` e o `mix`.
   - As outras falas do lote saem do cache, sem LLM nem TTS.
   - Não dá para editar com o job em execução (exit 5).
 - **Interromper a qualquer momento:** o próximo `worker run` retoma do lote interrompido. Takes já no cache nunca são sintetizados de novo.
@@ -77,7 +77,7 @@ uv run babelith export <job_id>                  # legendas + <mídia>.pt-BR.dub
 | `VOICE_NOT_CALIBRATED` | info | ritmo provisório de 5,5 síl/s | `voices calibrate` |
 | `ADAPTATION_FAILED` | warning | o LLM não produziu uma versão válida; vale a tradução fiel | `dub edit` com um texto mais curto |
 | `ADAPTATION_CHECK` | warning | a adaptação cortou muito (razão de sílabas < 0,6) | conferir o sentido com `dub show --unit` |
-| `DUB_OVER_WINDOW` | warning | o take passa da janela (o ajuste fino é do M5) | encurtar com `dub edit` |
+| `DUB_OVER_WINDOW` | blocker (M5, unidade `fit:<fala>`) | o take passa da janela mesmo após o encaixe e o reencaixe | `dub edit` ou `jobs accept`; veja `m5-export.md` |
 | `TTS_FAILED` | blocker | o take continuou vazio, com clipping ou em silêncio após os retries | `dub edit` ou trocar a voz; o job fica em `needs_review` |
 
 Logs e eventos só levam códigos e contagens. O texto da aula aparece apenas no `dub show`, no banco local e nas planilhas de revisão.
