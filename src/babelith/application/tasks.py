@@ -37,6 +37,7 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 from babelith.infrastructure.workspace import Workspace, safe_join
+from babelith.util.faults import crash_point
 
 MAX_INTERRUPTIONS = 5
 BACKOFF_S = (5.0, 15.0)
@@ -248,6 +249,8 @@ def commit_task(
 ) -> bool:
     """Promote outputs, then commit only if this attempt still owns the task (§8.2 step 5)."""
     arts = [(role, promote(session, ws, path, typ, ext)) for role, path, typ, ext in outputs]
+    stage = getattr(session.get(Task, claim.task_id), "stage", None)
+    crash_point("commit.after_promote", stage)  # files renamed, nothing committed (§8.2)
     owned = _still_owned(session, claim)
     if owned is None:
         _abandon(session, claim)
@@ -264,6 +267,7 @@ def commit_task(
     after_success(session, ws, task)
     update_job_completion(session, job.id)
     _rm(claim.work_dir)
+    crash_point("commit.before_db_commit", stage)
     session.flush()
     return True
 
