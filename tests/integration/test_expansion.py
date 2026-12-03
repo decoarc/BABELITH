@@ -6,8 +6,9 @@ from fixtures.db import make_media
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from babelith.application.expansion import expand_batches, expand_chunks
+from babelith.application.expansion import expand_batches, expand_chunks, expand_dub_batches
 from babelith.application.jobs import JobRequest, create_job, job_tasks
+from babelith.application.planning import new_task
 from babelith.application.tasks import (
     commit_task,
     refresh_readiness,
@@ -18,7 +19,7 @@ from babelith.asr.chunking import ChunkPlan, plan_chunks
 from babelith.config.settings import ExecutionSettings, Settings
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import utcnow
-from babelith.domain.states import JobMode
+from babelith.domain.states import JobMode, TaskState
 from babelith.engines.registry import load_registry
 from babelith.infrastructure.db.models import Chunk, Job, Task, TaskDependency
 from babelith.infrastructure.workspace import Workspace
@@ -218,3 +219,48 @@ def test_cache_hit_of_segment_sentences_still_expands(db_session: Session, ws: W
     j2 = _job(db_session, media_id=j1.media_id)
     assert _run_sentences_task(db_session, ws, j2, _sentences(90), "fp1") is True
     assert len(_stage(db_session, j2, "translate")) == 3
+
+
+def _dub_job(s: Session) -> Job:
+    req = JobRequest(make_media(s).id, "en", "pt-BR", JobMode.full, "fake", None)
+    reg = load_registry(REPO / "config" / "engines.yaml")
+    return create_job(s, req, REPO / "config" / "profiles", reg, Settings())[0]
+
+
+def test_fit_and_mix_wiring(db_session: Session) -> None:
+    job = _dub_job(db_session)
+    (plan,) = _stage(db_session, job, "plan_utterances")
+    assert expand_dub_batches(db_session, plan, 80, 40) == 4
+    (fit,) = _stage(db_session, job, "fit")
+    (mix,) = _stage(db_session, job, "mix")
+    fit_deps = db_session.scalars(
+        select(TaskDependency.depends_on_task_id).where(TaskDependency.task_id == fit.id)
+    ).all()
+    stages = sorted(db_session.get(Task, d).stage for d in fit_deps)  # type: ignore[union-attr]
+    assert stages == ["adapt", "adapt", "plan_utterances", "tts", "tts"]
+    assert {"plan_utterances", "fit"} <= _deps(db_session, mix)
+    assert "build_dub_preview" not in {t.stage for t in job_tasks(db_session, job.id)}
+
+
+def test_legacy_preview_job_still_expands(db_session: Session) -> None:
+    job = _dub_job(db_session)
+    for stage in ("mix", "fit"):
+        (t,) = _stage(db_session, job, stage)
+        for d in db_session.scalars(
+            select(TaskDependency).where(
+                (TaskDependency.task_id == t.id) | (TaskDependency.depends_on_task_id == t.id)
+            )
+        ).all():
+            db_session.delete(d)
+        db_session.flush()
+        db_session.delete(t)
+    db_session.flush()
+    (plan,) = _stage(db_session, job, "plan_utterances")
+    preview = new_task(job, "build_dub_preview", "builtin_cpu", "full", 3, TaskState.pending)
+    db_session.add(preview)
+    db_session.flush()
+    db_session.add(TaskDependency(task_id=preview.id, depends_on_task_id=plan.id))
+    db_session.flush()
+    assert expand_dub_batches(db_session, plan, 80, 40) == 4
+    assert _deps(db_session, preview) == {"plan_utterances", "adapt", "tts"}
+    assert not _stage(db_session, job, "fit")

@@ -48,6 +48,8 @@ UTTER_ALGO_VERSION = 2  # 2: records missing_translation
 ADAPT_ALGO_VERSION = 1
 TTS_ALGO_VERSION = 1
 PREVIEW_ALGO_VERSION = 1
+FIT_ALGO_VERSION = 1
+MIX_ALGO_VERSION = 1
 PREVIEW_SR = 48_000
 
 
@@ -490,4 +492,6 @@ DUB_ALGO_VERSIONS: dict[str, int] = {
     "adapt": ADAPT_ALGO_VERSION,
     "tts": TTS_ALGO_VERSION,
     "build_dub_preview": PREVIEW_ALGO_VERSION,
+    "fit": FIT_ALGO_VERSION,
+    "mix": MIX_ALGO_VERSION,
 }

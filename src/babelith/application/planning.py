@@ -3,7 +3,8 @@
 M2: extract_audio → plan_chunks → [detect_language] → asr × chunk → merge_transcript.
 M3 (ADR 0005): → segment_sentences → translate × batch → build_subtitles.
 M4 (ADR 0006, modes audio/full): → plan_utterances → adapt × batch → tts × batch
-→ build_dub_preview.
+→ build_dub_preview (legacy M4 jobs only).
+M5 (ADR 0007): … → tts × batch → fit → mix (fit is one task per job).
 The per-chunk ``asr`` and per-batch ``translate``/``adapt``/``tts`` tasks do not exist at job
 creation: ``plan_chunks`` / ``segment_sentences`` / ``plan_utterances`` create them when they
 succeed (``application.expansion``).
@@ -69,7 +70,14 @@ PIPELINE_M4: tuple[StageSpec, ...] = (
     StageSpec("tts", ("plan_utterances",), "tts", "tts"),
     StageSpec("build_dub_preview", ("plan_utterances",), CPU_ENGINE, None),
 )
-PIPELINE = PIPELINE_M4  # every stage, for lookups; a job plans ``pipeline_for(mode)``
+PIPELINE_M5: tuple[StageSpec, ...] = (
+    *PIPELINE_M3,
+    *PIPELINE_M4[len(PIPELINE_M3) : -1],  # plan_utterances, adapt, tts
+    StageSpec("fit", ("plan_utterances",), CPU_ENGINE, "fit"),
+    StageSpec("mix", ("plan_utterances",), CPU_ENGINE, "mix"),
+)
+# every stage, for lookups (build_dub_preview: M4 jobs); a job plans ``pipeline_for(mode)``
+PIPELINE = (*PIPELINE_M5, PIPELINE_M4[-1])
 SPECS = {s.name: s for s in PIPELINE}
 STAGE_ORDER = {s.name: i for i, s in enumerate(PIPELINE)}
 DYNAMIC_STAGES = frozenset({"asr", "translate", "adapt", "tts"})  # created by expansion
@@ -80,7 +88,7 @@ def is_dub_mode(mode: str) -> bool:
 
 
 def pipeline_for(mode: str) -> tuple[StageSpec, ...]:
-    return PIPELINE_M4 if is_dub_mode(mode) else PIPELINE_M3
+    return PIPELINE_M5 if is_dub_mode(mode) else PIPELINE_M3
 
 
 def profile_stages(mode: str) -> tuple[str, ...]:

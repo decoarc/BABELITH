@@ -213,3 +213,16 @@ class UnitEdit(Base):
     field: Mapped[str] = mapped_column(String)
     text: Mapped[str] = mapped_column(Text)
     created_at: Mapped[str] = mapped_column(String)
+
+
+class FitBudget(Base):
+    """A reduced adaptation budget from an automatic re-fit round (ADR 0007 §3)."""
+
+    __tablename__ = "fit_budget"
+    __table_args__ = (UniqueConstraint("job_id", "unit_id"),)
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    job_id: Mapped[str] = mapped_column(ForeignKey("job.id", ondelete="CASCADE"))
+    unit_id: Mapped[str] = mapped_column(String)
+    round: Mapped[int] = mapped_column(Integer)
+    budget_ms: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[str] = mapped_column(String)

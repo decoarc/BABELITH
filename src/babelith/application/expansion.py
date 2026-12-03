@@ -155,8 +155,9 @@ def dub_batch_keys(n_utterances: int, per_task: int) -> list[str]:
 def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per_task: int) -> int:
     """Create the ``adapt`` and ``tts`` batch tasks of ``plan_task``'s job (ADR 0006 §1).
 
-    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM) and
-    ``build_dub_preview`` on every ``adapt`` and ``tts`` (its report counts both).
+    Every ``tts`` depends on every ``adapt`` (the LLM and the TTS never share VRAM); ``fit``
+    (or a legacy M4 ``build_dub_preview``) depends on every ``adapt`` and ``tts``, and ``mix``
+    on ``fit`` (ADR 0007 §1).
     Idempotent; another batching is INVALID_OUTPUT.
     """
     job = session.get(Job, plan_task.job_id)
@@ -176,7 +177,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
         return 0
     snapshot: dict[str, Any] = json.loads(job.profile_snapshot_json)
     fixed = _job_tasks_by_stage(session, job.id)
-    preview = fixed.get("build_dub_preview")
+    preview = fixed.get("fit") or fixed.get("build_dub_preview")
+    mix = fixed.get("mix")
     created: dict[str, list[Task]] = {"adapt": [], "tts": []}
     for stage in ("adapt", "tts"):
         engine = str(snapshot["engines"][stage]["engine_id"])
@@ -196,6 +198,8 @@ def expand_dub_batches(session: Session, plan_task: Task, n_utterances: int, per
             session.add(TaskDependency(task_id=t.id, depends_on_task_id=a.id))
         if preview is not None:
             session.add(TaskDependency(task_id=preview.id, depends_on_task_id=t.id))
+    if mix is not None and preview is not None and preview.stage == "fit":
+        session.add(TaskDependency(task_id=mix.id, depends_on_task_id=preview.id))
     job.progress_total = len(session.scalars(select(Task.id).where(Task.job_id == job.id)).all())
     session.flush()
     return len(wanted) * 2

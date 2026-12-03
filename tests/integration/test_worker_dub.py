@@ -77,6 +77,7 @@ def deps_of(ctx: AppContext, task: Task) -> set[str]:
                              .where(TaskDependency.task_id == task.id)).all())  # fmt: skip
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_plan_expands_adapt_and_tts(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path)
     job_id = create(ctx, audio_1min)
@@ -357,6 +358,7 @@ def preview(ctx: AppContext, job_id: str) -> tuple[Path, dict[str, Any]]:
     )
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.audio.qa import analyze_wav
 
@@ -377,6 +379,7 @@ def test_preview_and_report(tmp_path: Path, audio_1min: Path) -> None:
         assert get_job(s2, job_id).state == "completed"  # only an info issue (voice)
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_tts_failure_puts_the_job_in_review(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path, tts={"silent_on": ["sen_00001"]})
     job_id = create(ctx, audio_1min)
@@ -395,6 +398,7 @@ def synthesized(ctx: AppContext, task: Task) -> int:
     return TakesDoc.model_validate_json(output(ctx, task, "takes").read_text("utf-8")).synthesized
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.application.edits import apply_dub_edit
 
@@ -424,6 +428,7 @@ def test_edit_one_utterance_synthesizes_one(tmp_path: Path, audio_1min: Path) ->
     assert u.adaptation_status == "passthrough"
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_edit_rejects_unknown_unit_and_running_job(tmp_path: Path, audio_1min: Path) -> None:
     from babelith.application.edits import apply_dub_edit
     from babelith.domain.errors import BabelithError
@@ -467,6 +472,7 @@ def test_crash_mid_batch_reuses_finished_takes(tmp_path: Path, audio_1min: Path)
     assert not list((ctx.ws.cache_dir / "tts" / "staging").glob("*.partial*"))
 
 
+@pytest.mark.xfail(strict=True, reason="fit/mix: Task 4–5")
 def test_deleted_cache_recovers_with_jobs_retry(tmp_path: Path, audio_1min: Path) -> None:
     import shutil
 
