@@ -83,6 +83,16 @@ def _normalized(req: JobRequest) -> JobRequest:
     )
 
 
+def normalized_request(req: JobRequest) -> JobRequest:
+    """Validated, normalized copy (locales, mode, priority); raises on invalid input."""
+    return _normalized(req)
+
+
+def request_hash(req: JobRequest) -> str:
+    """Hash that decides idempotency conflicts (the key itself excluded)."""
+    return _request_hash(_normalized(req))
+
+
 def _request_hash(req: JobRequest) -> str:
     data = asdict(req)
     data.pop("idempotency_key")

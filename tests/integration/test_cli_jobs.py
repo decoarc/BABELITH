@@ -154,3 +154,51 @@ def test_jobs_priority_accepts_negative_values(tmp_path: Path) -> None:
     code, out = _run(ws, "jobs", "priority", job_id, "-20", "--json")
     assert code == 0, out
     assert json.loads(out)["priority"] == -20
+
+
+def _ws_with_course(tmp_path: Path, names: list[str]) -> tuple[Path, str]:
+    from babelith.domain.ids import new_id, utcnow_iso
+    from babelith.infrastructure.db.models import Course
+
+    ws = tmp_path / "ws 明"
+    ctx = open_context(ws)
+    with ctx.session() as s:
+        course = Course(id=new_id("crs"), title="c", source_root="C:/c", created_at=utcnow_iso())
+        s.add(course)
+        s.flush()
+        for i, n in enumerate(names):
+            m = make_media(s, sha=f"{i:064d}", path=f"C:/c/{n}")
+            m.course_id = course.id
+        cid = course.id
+    ctx.db.dispose()
+    return ws, cid
+
+
+def test_jobs_create_course(tmp_path: Path) -> None:
+    ws, cid = _ws_with_course(tmp_path, ["10 luz.mp4", "02 cores.mp4"])
+    base = ["jobs", "create", "--target", "pt-BR", "--profile", "fake"]
+    code, out = _run(ws, *base, "--course", cid, "--json")
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["course_id"] == cid
+    assert [(i["path"], i["status"]) for i in data["items"]] == [
+        ("02 cores.mp4", "created"), ("10 luz.mp4", "created"),
+    ]  # fmt: skip
+    code, out = _run(ws, *base, "--course", cid)
+    assert code == 0 and out.count("existente:") == 2, out
+    code, out = _run(ws, *base, "--course", cid, "--media", "med_x")
+    assert code == 2, out
+    code, out = _run(ws, *base, "--course", cid, "--idempotency-key", "k")
+    assert code == 2, out
+    code, out = _run(ws, *base)
+    assert code == 2, out
+    code, out = _run(ws, *base, "--course", "crs_missing")
+    assert code == 2, out
+
+
+def test_jobs_create_course_with_a_failed_item_exits_4(tmp_path: Path) -> None:
+    ws, cid = _ws_with_course(tmp_path, ["01.mp4"])
+    code, out = _run(ws, "jobs", "create", "--course", cid, "--target", "pt-BR", "--profile",
+                     "fake", "--mode", "full", "--voice", "voz_inexistente", "--json")  # fmt: skip
+    assert code == 4, out
+    assert json.loads(out)["items"][0]["status"] == "failed"
