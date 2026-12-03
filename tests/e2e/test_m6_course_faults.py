@@ -153,10 +153,12 @@ def assert_course_healthy(ws: Path, env: dict[str, str], course_id: str) -> dict
 
 
 # ---------------------------------------------------------------- tests
-def test_kills_in_asr_tts_and_commit(tmp_path: Path, video_lesson_1min: Path) -> None:
+def kill_scenario(tmp_path: Path, lesson: Path) -> tuple[Path, dict[str, str], str, list[str], int]:
+    """Kill the worker in ASR and in TTS, crash it after promotion (fit) and just before the DB
+    commit (mix), then finish. Returns workspace, env, course id, job ids, crash exits."""
     ws = tmp_path / "ws 明"
     env = _env(profiles(tmp_path, asr={"delay_ms": 3000}, tts={"delay_ms": 1500}))
-    cid = import_course(ws, env, make_course(tmp_path, video_lesson_1min))
+    cid = import_course(ws, env, make_course(tmp_path, lesson))
     ids = create_course_jobs(ws, env, cid)
     # 1) kill during ASR
     w = worker(ws, env)
@@ -177,6 +179,11 @@ def test_kills_in_asr_tts_and_commit(tmp_path: Path, video_lesson_1min: Path) ->
     r = cli(ws, {**env, FAULT_ENV: "commit.before_db_commit@mix"}, "worker", "run", "--until-idle")
     assert r.returncode == FAULT_EXIT, r.stderr[-2000:]
     ok(cli(ws, env, "worker", "run", "--until-idle", "--json"))
+    return ws, env, cid, ids, 2
+
+
+def test_kills_in_asr_tts_and_commit(tmp_path: Path, video_lesson_1min: Path) -> None:
+    ws, env, cid, ids, _ = kill_scenario(tmp_path, video_lesson_1min)
     assert job_states(ws, ids) == ["completed"] * 3
     interrupted = query(ws, "SELECT count(*) FROM task_attempt WHERE status = 'interrupted'")
     assert interrupted[0][0] >= 4

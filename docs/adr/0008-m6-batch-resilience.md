@@ -111,3 +111,20 @@ O usuário aponta para a pasta de um curso, cria os jobs de todas as aulas com u
 - Como enumerar referências de cache a partir dos outputs (decisão 5.4), respeitando a regra "na dúvida, fica".
 - Mecanismo do guard de rede no teste e dos hooks de injeção, desde que inativos em produção.
 - Ordem natural de nomes (decisão 2): implementação simples de chave numérica por trechos.
+
+## Emendas da implementação (2026-12-03)
+
+1. **`job.seq`** (migration `0005`, junto com `job.priority`). É um número monotônico, atribuído ao inserir o job. O `created_at` só tem milissegundos, então os jobs de um curso criados de uma vez podiam empatar. O FIFO do worker passa a ser `(-job.priority, -task.priority, job.seq, unit_key, task.created_at)`.
+2. **`quota_high`** é emitido no job da primeira task pronta do lote (eventos são por job). A suspensão por quota aparece em `worker run --json` como `suspended_reason: "quota"`, e a de disco como `"disk"`.
+3. **Origem alterada.** O hash do original agora é conferido antes do cache hit do `extract_audio`.
+   - Antes, só era conferido quando o estágio rodava de fato. Um cache hit (o mesmo conteúdo já extraído por outro job) processava uma aula cujo original tinha mudado, o que viola a spec §8.3.
+   - Bug encontrado pela bateria de falhas do curso.
+4. **GC.**
+   - As referências de cache valem pela chave (o nome do arquivo), não pelo caminho absoluto gravado nos documentos. Assim um workspace movido não faz o cache vivo parecer lixo.
+   - Os diretórios temporários de qualquer tentativa que não esteja `running` são coletados após `max(failed_tmp_retention_days, gc_safety_hours)`.
+5. **`courses status`.**
+   - `JOB_STUCK` vale só para os estados ativos (`queued`, `running`, `pausing`, `cancelling`): `needs_review` e `paused` esperam o usuário.
+   - As contagens ganharam a chave `cancelled`.
+   - "Pronto para exportar" é calculado no próprio relatório (job concluído, sem blocker aberto, faixa dublada presente), sem mexer no caminho do export do M5.
+6. **Pontos de crash.** São dois: `commit.after_promote` e `commit.before_db_commit`, com `@estágio` opcional e saída 86. Ficam inertes sem `BABELITH_FAULT_CRASH_AT`. O gate real usa `commit.after_promote` sem estágio, para cair no próximo commit, seja qual for o estágio.
+7. **Guarda offline do teste.** Um `tests/offline/sitecustomize.py` é carregado via `PYTHONPATH` pelo core e pelos runtimes. Não houve mudança no código de produção.
