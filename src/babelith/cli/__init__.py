@@ -63,3 +63,6 @@ app.add_typer(voices_app, name="voices")
 from babelith.cli.dub_cmd import dub_app  # noqa: E402
 
 app.add_typer(dub_app, name="dub")
+from babelith.cli.gc_cmd import gc_command  # noqa: E402
+
+app.command("gc")(gc_command)
