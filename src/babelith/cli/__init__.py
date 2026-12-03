@@ -66,3 +66,6 @@ app.add_typer(dub_app, name="dub")
 from babelith.cli.gc_cmd import gc_command  # noqa: E402
 
 app.command("gc")(gc_command)
+from babelith.cli.courses_cmd import courses_app  # noqa: E402
+
+app.add_typer(courses_app, name="courses")
