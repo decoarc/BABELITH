@@ -38,8 +38,9 @@ class CachedTake:
 
 
 class TTSCache:
-    def __init__(self, cache_root: Path) -> None:
-        self.dir = cache_root / "tts"
+    def __init__(self, cache_root: Path, name: str = "tts") -> None:
+        """``name`` picks the cache (``tts`` takes, ``fit`` fitted takes): own dir and staging."""
+        self.dir = cache_root / name
 
     @property
     def staging_dir(self) -> Path:
