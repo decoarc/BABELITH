@@ -2,19 +2,46 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import PurePath
+from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Header, Request
 from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from babelith.api.deps import api_state, require
+from babelith.api.errors import ApiError
 from babelith.api.pagination import LimitQuery, Page, decode_cursor, encode_cursor
-from babelith.api.schemas import JobItem, JobOut, Progress, StageOut, TaskOut
-from babelith.application.issues import list_issues
-from babelith.application.jobs import job_tasks, stage_progress
-from babelith.domain.states import TaskState
-from babelith.infrastructure.db.models import Job, MediaAsset, Task
+from babelith.api.schemas import (
+    AcceptIn,
+    IssueOut,
+    JobCreate,
+    JobCreateItem,
+    JobCreateOut,
+    JobItem,
+    JobOut,
+    PriorityIn,
+    Progress,
+    StageOut,
+    TaskOut,
+)
+from babelith.application.courses import create_course_jobs
+from babelith.application.issues import accept_issue, list_issues
+from babelith.application.jobs import (
+    JobRequest,
+    cancel_job,
+    create_job,
+    job_tasks,
+    pause_job,
+    resume_job,
+    retry_job,
+    set_job_priority,
+    stage_progress,
+)
+from babelith.domain.states import JobMode, TaskState
+from babelith.engines.registry import load_registry
+from babelith.infrastructure.db.models import Course, Job, MediaAsset, ReviewIssue, Task
 
 router = APIRouter(tags=["jobs"])
 
@@ -80,3 +107,117 @@ def list_jobs(request: Request, state: str | None = None, course: str | None = N
 def get_job(request: Request, job_id: str) -> JobOut:
     with api_state(request).read() as s:
         return job_out(s, job_id)
+
+
+# ---------------------------------------------------------------- mutations
+def _template(body: JobCreate, media_id: str, key: str | None) -> JobRequest:
+    return JobRequest(media_id, body.source_locale, body.target_locale, JobMode(body.mode),
+                      body.profile, key, body.glossary_id, voice_id=body.voice_id,
+                      priority=body.priority)  # fmt: skip
+
+
+@router.post("/jobs", status_code=201)
+def create_jobs(
+    request: Request,
+    body: JobCreate,
+    idempotency_key: str | None = Header(None, alias="Idempotency-Key"),
+) -> JobCreateOut:
+    st = api_state(request)
+    ctx = st.ctx
+    if (body.media_id is None) == (body.course_id is None):
+        raise ApiError(400, "INVALID_INPUT", "informe media_id ou course_id (um dos dois)")
+    registry = load_registry(ctx.engines_path)
+    if body.course_id is not None:
+        if idempotency_key is not None:
+            msg = "Idempotency-Key não vale para um curso (a chave é derivada)"
+            raise ApiError(400, "INVALID_INPUT", msg)
+        course_id = body.course_id
+
+        def for_course(s: Session) -> list[JobCreateItem]:
+            require(s, Course, course_id, "curso")
+            items = create_course_jobs(
+                s, course_id, _template(body, "", None), ctx.profiles_dir, registry, ctx.settings,
+                models_root=ctx.ws.models_dir, voices_dir=ctx.ws.voices_dir, commit=s.commit,
+            )  # fmt: skip
+            return [JobCreateItem(media_id=i.media_id, job_id=i.job_id, status=i.status,
+                                  error_code=i.error_code, message=i.message)
+                    for i in items]  # fmt: skip
+
+        return JobCreateOut(items=st.run_write(for_course))
+    media_id = body.media_id
+    assert media_id is not None
+
+    def for_media(s: Session) -> list[JobCreateItem]:
+        require(s, MediaAsset, media_id, "mídia")
+        job, created = create_job(
+            s, _template(body, media_id, idempotency_key), ctx.profiles_dir, registry,
+            ctx.settings, models_root=ctx.ws.models_dir, voices_dir=ctx.ws.voices_dir,
+        )  # fmt: skip
+        return [JobCreateItem(media_id=media_id, job_id=job.id,
+                              status="created" if created else "existing")]  # fmt: skip
+
+    return JobCreateOut(items=st.run_write(for_media))
+
+
+def _action(request: Request, job_id: str, fn: Callable[[Session, Job], object]) -> JobOut:
+    def run(s: Session) -> JobOut:
+        fn(s, require(s, Job, job_id, "job"))
+        return job_out(s, job_id)
+
+    return api_state(request).run_write(run)
+
+
+@router.post("/jobs/{job_id}/pause")
+def pause(request: Request, job_id: str) -> JobOut:
+    return _action(request, job_id, lambda s, j: pause_job(s, j.id))
+
+
+@router.post("/jobs/{job_id}/resume")
+def resume(request: Request, job_id: str) -> JobOut:
+    return _action(request, job_id, lambda s, j: resume_job(s, j.id))
+
+
+@router.post("/jobs/{job_id}/cancel")
+def cancel(request: Request, job_id: str) -> JobOut:
+    return _action(request, job_id, lambda s, j: cancel_job(s, j.id))
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry(request: Request, job_id: str) -> JobOut:
+    ws = api_state(request).ctx.ws
+    return _action(request, job_id, lambda s, j: retry_job(s, j.id, ws))
+
+
+@router.post("/jobs/{job_id}/priority")
+def priority(request: Request, job_id: str, body: PriorityIn) -> JobOut:
+    return _action(request, job_id, lambda s, j: set_job_priority(s, j.id, body.priority))
+
+
+def _issue_out(i: ReviewIssue) -> IssueOut:
+    return IssueOut(id=i.id, unit_key=i.unit_key, code=i.code, severity=i.severity,
+                    message=i.message, excerpt=i.excerpt, start_ms=i.start_ms, end_ms=i.end_ms,
+                    status=i.status, resolution=i.resolution)  # fmt: skip
+
+
+@router.get("/jobs/{job_id}/issues")
+def issues(request: Request, job_id: str, status: Literal["open", "accepted", "all"] = "open",
+           limit: int = LimitQuery, cursor: str | None = None) -> Page[IssueOut]:  # fmt: skip
+    with api_state(request).read() as s:
+        require(s, Job, job_id, "job")
+        rows = list_issues(s, job_id, None if status == "all" else status)
+        start = int(decode_cursor(cursor)[0]) if cursor is not None else 0
+        page = [_issue_out(i) for i in rows[start : start + limit]]
+    nxt = encode_cursor((start + limit,)) if start + limit < len(rows) else None
+    return Page[IssueOut](items=page, next_cursor=nxt)
+
+
+@router.post("/jobs/{job_id}/issues/{issue_id}/accept")
+def accept(request: Request, job_id: str, issue_id: str, body: AcceptIn) -> IssueOut:
+    def run(s: Session) -> IssueOut:
+        require(s, Job, job_id, "job")
+        issue = s.get(ReviewIssue, issue_id)
+        if issue is None or issue.job_id != job_id:
+            raise ApiError(404, "NOT_FOUND", f"issue não encontrada neste job: {issue_id}")
+        return _issue_out(accept_issue(s, job_id, issue_id, body.reason))
+
+    return api_state(request).run_write(run)

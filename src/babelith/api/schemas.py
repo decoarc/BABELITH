@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
 
 
 class WorkerOut(BaseModel):
@@ -172,3 +172,56 @@ class JobOut(JobItem):
     issues_open: int
     stages: list[StageOut]
     tasks: list[TaskOut]
+
+
+class JobCreate(BaseModel):
+    media_id: str | None = None
+    course_id: str | None = None
+    source_locale: str
+    target_locale: str = "pt-BR"
+    mode: Literal["subtitles", "audio", "full"]
+    profile: str
+    voice_id: str | None = None
+    glossary_id: str | None = None
+    priority: int = Field(default=0, ge=-100, le=100)
+
+
+class JobCreateItem(BaseModel):
+    media_id: str
+    job_id: str | None
+    status: Literal["created", "existing", "failed"]
+    error_code: str | None = None
+    message: str | None = None
+
+
+class JobCreateOut(BaseModel):
+    items: list[JobCreateItem]
+
+
+class PriorityIn(BaseModel):
+    priority: int = Field(ge=-100, le=100)
+
+
+class IssueOut(BaseModel):
+    id: str
+    unit_key: str
+    code: str
+    severity: str
+    message: str
+    excerpt: str | None
+    start_ms: int | None
+    end_ms: int | None
+    status: str
+    resolution: str | None
+
+
+class AcceptIn(BaseModel):
+    reason: str = Field(max_length=500)
+
+    @field_validator("reason")
+    @classmethod
+    def _not_blank(cls, v: str) -> str:
+        v = v.strip()
+        if not v:
+            raise ValueError("informe o motivo")
+        return v

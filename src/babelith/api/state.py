@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import secrets
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -11,7 +11,7 @@ from pathlib import Path
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from babelith.api.readdb import make_read_engine
+from babelith.api.readdb import make_read_engine, write_retry
 from babelith.api.schemas import DoctorOut
 from babelith.api.security import SessionSecurity
 from babelith.application.context import AppContext
@@ -44,6 +44,15 @@ class ApiState:
     def write(self) -> Generator[Session]:
         with self.ctx.session() as s:
             yield s
+
+    def run_write[T](self, fn: Callable[[Session], T]) -> T:
+        """One write transaction, repeated while SQLite is locked; 503 ``DB_BUSY`` after that."""
+
+        def once() -> T:
+            with self.write() as s:
+                return fn(s)
+
+        return write_retry(once, tries=self.write_tries, sleep_s=self.write_sleep_s)
 
     def close(self) -> None:
         self.read_db.dispose()
