@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import secrets
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -11,6 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from babelith.api.readdb import make_read_engine
+from babelith.api.security import SessionSecurity
 from babelith.application.context import AppContext
 
 
@@ -19,6 +21,7 @@ class ApiState:
     ctx: AppContext
     read_db: Engine
     port: int
+    security: SessionSecurity
     web_dist: Path | None = None
     write_tries: int = 5
     write_sleep_s: float = 0.2
@@ -42,6 +45,13 @@ class ApiState:
         self.ctx.db.dispose()
 
 
-def build_state(ctx: AppContext, *, port: int, web_dist: Path | None = None) -> ApiState:
+def build_state(
+    ctx: AppContext,
+    *,
+    port: int,
+    web_dist: Path | None = None,
+    launch_key: str | None = None,
+) -> ApiState:
+    security = SessionSecurity(launch_key or secrets.token_urlsafe(32))
     return ApiState(ctx=ctx, read_db=make_read_engine(ctx.ws.db_path), port=port,
-                    web_dist=web_dist)  # fmt: skip
+                    security=security, web_dist=web_dist)  # fmt: skip

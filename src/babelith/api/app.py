@@ -6,7 +6,7 @@ import secrets
 from collections.abc import Sequence
 from typing import Any
 
-from fastapi import APIRouter, FastAPI
+from fastapi import APIRouter, Depends, FastAPI
 from fastapi.responses import FileResponse, Response
 from fastapi.telemetry import TelemetryConfig
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -14,6 +14,8 @@ from starlette.types import ASGIApp, Receive, Scope, Send
 
 from babelith import __version__
 from babelith.api.errors import install_error_handlers
+from babelith.api.routes import auth
+from babelith.api.security import require_mutation, require_session
 from babelith.api.state import ApiState
 
 
@@ -55,7 +57,17 @@ _NO_TELEMETRY: TelemetryConfig = {"tracing": False, "metrics": False, "logs": Fa
                                   "operation_spans": False, "auto_configure": False}  # fmt: skip
 
 
-def create_app(state: ApiState, *, extra_routers: Sequence[APIRouter] = ()) -> FastAPI:
+def api_routers() -> list[APIRouter]:
+    """Routers mounted under ``/api/v1`` (session + mutation guard apply to all of them)."""
+    return []
+
+
+def create_app(
+    state: ApiState,
+    *,
+    extra_routers: Sequence[APIRouter] = (),
+    extra_api_routers: Sequence[APIRouter] = (),
+) -> FastAPI:
     app = FastAPI(title="BABELITH", version=__version__, docs_url=None, redoc_url=None,
                   openapi_url=None, telemetry=_NO_TELEMETRY)  # fmt: skip
     app.state.api = state
@@ -65,6 +77,12 @@ def create_app(state: ApiState, *, extra_routers: Sequence[APIRouter] = ()) -> F
     def health() -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         return {"ok": True, "version": __version__}
 
+    app.include_router(auth.router)
+    api = APIRouter(prefix="/api/v1",
+                    dependencies=[Depends(require_session), Depends(require_mutation)])  # fmt: skip
+    for r in [*api_routers(), *extra_api_routers]:
+        api.include_router(r)
+    app.include_router(api)
     for r in extra_routers:
         app.include_router(r)
 

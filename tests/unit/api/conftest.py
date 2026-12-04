@@ -28,6 +28,16 @@ def anon_client(api_state: ApiState) -> Iterator[TestClient]:
         yield c
 
 
+def login(c: TestClient, state: ApiState) -> None:
+    """Code → bootstrap → cookie, then send the mutation headers on every request."""
+    key = state.security.launch_key
+    code = c.post("/auth/code", headers={"X-Babelith-Launch-Key": key}).json()["code"]
+    assert c.get(f"/auth/bootstrap?code={code}", follow_redirects=False).status_code == 303
+    c.headers.update({"Origin": BASE, "X-Babelith": "1"})
+
+
 @pytest.fixture
-def client(anon_client: TestClient) -> TestClient:
-    return anon_client
+def client(api_state: ApiState) -> Iterator[TestClient]:
+    with TestClient(create_app(api_state), base_url=BASE) as c:
+        login(c, api_state)
+        yield c
