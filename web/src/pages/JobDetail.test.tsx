@@ -68,4 +68,15 @@ describe("JobDetail", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Exportar" }));
     expect(await screen.findByText("Pintura/Aula 明/pt-BR/r1/aula.pt-BR.srt", {}, { timeout: 4000 })).toBeInTheDocument();
   });
+
+  it("names task states and info issues in Portuguese", async () => {
+    fakeApi({
+      "GET /jobs/j1": job,
+      "GET /jobs/j1/issues": { items: [{ ...issue, severity: "info", message: "voz sem ritmo calibrado" }], next_cursor: null },
+    });
+    renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
+    expect(await screen.findByText("(concluída)")).toBeInTheDocument();
+    expect(screen.queryByText("(succeeded)")).toBeNull();
+    expect(await screen.findByText(/^Informação/)).toBeInTheDocument();
+  });
 });

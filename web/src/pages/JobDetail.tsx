@@ -92,7 +92,7 @@ export function JobDetail() {
                       <td className="py-1.5 pr-4 whitespace-nowrap">
                         {t.stage[task.stage] ?? task.stage}{" "}
                         <span className={task.state === "failed" ? "font-semibold text-pencil" : "text-ink-2"}>
-                          ({task.state})
+                          ({t.task.state[task.state] ?? task.state})
                         </span>
                       </td>
                       <td className="figures py-1.5 pr-4">{task.unit_key}</td>

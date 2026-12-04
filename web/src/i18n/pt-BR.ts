@@ -38,6 +38,18 @@ export const t = {
       completed_with_warnings: "Concluído com avisos",
     } as Record<string, string>,
   },
+  task: {
+    state: {
+      pending: "pendente",
+      ready: "pronta",
+      running: "em execução",
+      retry_wait: "aguardando nova tentativa",
+      succeeded: "concluída",
+      failed: "falhou",
+      blocked: "bloqueada",
+      cancelled: "cancelada",
+    } as Record<string, string>,
+  },
   progress: {
     tasks: (done: number, total: number) => `${done} de ${total} tarefas`,
     unknown: "calculando etapas",
@@ -149,7 +161,7 @@ export const t = {
     reasonRequired: "Escreva por que este ponto pode ficar como está.",
     send: "Aceitar com este motivo",
     cancel: "Voltar",
-    severity: { blocker: "Bloqueio", warning: "Aviso" } as Record<string, string>,
+    severity: { blocker: "Bloqueio", warning: "Aviso", info: "Informação" } as Record<string, string>,
   },
   export: {
     title: "Exportação",

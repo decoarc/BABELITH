@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleX, TriangleAlert } from "lucide-react";
+import { CircleX, Info, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
 import { t } from "../i18n/pt-BR";
@@ -112,18 +112,18 @@ export function IssueList({ jobId }: { jobId: string }) {
         <ul>
           {issues.data?.items.map((i) => {
             const blocker = i.severity === "blocker";
-            const Icon = blocker ? CircleX : TriangleAlert;
+            const info = i.severity === "info";
+            const Icon = blocker ? CircleX : info ? Info : TriangleAlert;
             return (
               <li key={i.id} className="border-b border-rule py-2.5 last:border-b-0">
                 <div className="flex items-start gap-2.5">
                   <Icon
                     aria-hidden="true"
-                    className={`mt-0.5 size-4 shrink-0 ${blocker ? "text-pencil" : "text-warn"}`}
+                    className={`mt-0.5 size-4 shrink-0 ${blocker ? "text-pencil" : info ? "text-ink-2" : "text-warn"}`}
                     strokeWidth={2.25}
                   />
                   <div className="min-w-0 flex-1">
                     <p className="font-semibold">
-                      <span className="sr-only">{t.issues.severity[i.severity] ?? i.severity}: </span>
                       {i.message}
                     </p>
                     <p className="figures text-xs text-ink-2">
