@@ -1,0 +1,151 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleX, TriangleAlert } from "lucide-react";
+import { useState } from "react";
+import { api } from "../api/client";
+import { t } from "../i18n/pt-BR";
+import { clock } from "../lib/format";
+import { ErrorBox } from "./ErrorBox";
+import { Section } from "./Section";
+
+type Issue = {
+  id: string;
+  code: string;
+  severity: string;
+  status: string;
+  message: string;
+  unit_key: string;
+  start_ms: number | null;
+  end_ms: number | null;
+  excerpt: string | null;
+  resolution: string | null;
+};
+type Page<T> = { items: T[]; next_cursor: string | null };
+
+function AcceptForm({ jobId, issue, onDone }: { jobId: string; issue: Issue; onDone: () => void }) {
+  const qc = useQueryClient();
+  const [reason, setReason] = useState("");
+  const [tried, setTried] = useState(false);
+  const accept = useMutation({
+    mutationFn: (r: string) => api.post(`/jobs/${jobId}/issues/${issue.id}/accept`, { reason: r }),
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["issues", jobId] });
+      void qc.invalidateQueries({ queryKey: ["job", jobId] });
+      void qc.invalidateQueries({ queryKey: ["summary"] });
+      onDone();
+    },
+  });
+  const blank = reason.trim() === "";
+  const fieldId = `reason-${issue.id}`;
+  return (
+    <form
+      className="mt-2 flex flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setTried(true);
+        if (!blank) accept.mutate(reason.trim());
+      }}
+    >
+      <label htmlFor={fieldId} className="form-label">
+        {t.issues.reason}
+      </label>
+      <textarea
+        id={fieldId}
+        rows={2}
+        maxLength={500}
+        value={reason}
+        aria-invalid={tried && blank}
+        aria-describedby={tried && blank ? `${fieldId}-err` : undefined}
+        className="field h-auto py-1.5"
+        onChange={(e) => setReason(e.target.value)}
+      />
+      {tried && blank && (
+        <p id={`${fieldId}-err`} className="text-xs font-semibold text-pencil">
+          {t.issues.reasonRequired}
+        </p>
+      )}
+      {accept.error != null && <ErrorBox error={accept.error} />}
+      <div className="flex gap-2">
+        <button type="submit" className="btn btn-primary" disabled={accept.isPending}>
+          {t.issues.send}
+        </button>
+        <button type="button" className="btn btn-secondary" onClick={onDone}>
+          {t.issues.cancel}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+export function IssueList({ jobId }: { jobId: string }) {
+  const [status, setStatus] = useState<"open" | "accepted">("open");
+  const [accepting, setAccepting] = useState<string | null>(null);
+  const issues = useQuery({
+    queryKey: ["issues", jobId, status],
+    queryFn: () => api.get<Page<Issue>>(`/jobs/${jobId}/issues`, { status, limit: 200 }),
+  });
+  const tab = (value: "open" | "accepted", label: string) => (
+    <button
+      type="button"
+      role="tab"
+      aria-selected={status === value}
+      className={`h-7 px-2.5 text-sm font-semibold ${status === value ? "border-b-2 border-ink text-ink" : "text-ink-2 hover:text-ink"}`}
+      onClick={() => setStatus(value)}
+    >
+      {label}
+    </button>
+  );
+  return (
+    <Section
+      title={t.issues.title}
+      aside={
+        <div role="tablist" aria-label={t.issues.title} className="flex">
+          {tab("open", t.issues.open)}
+          {tab("accepted", t.issues.accepted)}
+        </div>
+      }
+    >
+      {issues.error ? (
+        <ErrorBox error={issues.error} onRetry={() => void issues.refetch()} />
+      ) : (issues.data?.items.length ?? 0) === 0 ? (
+        <p className="text-ink-2">{issues.isLoading ? t.common.loading : t.issues.none}</p>
+      ) : (
+        <ul>
+          {issues.data?.items.map((i) => {
+            const blocker = i.severity === "blocker";
+            const Icon = blocker ? CircleX : TriangleAlert;
+            return (
+              <li key={i.id} className="border-b border-rule py-2.5 last:border-b-0">
+                <div className="flex items-start gap-2.5">
+                  <Icon
+                    aria-hidden="true"
+                    className={`mt-0.5 size-4 shrink-0 ${blocker ? "text-pencil" : "text-warn"}`}
+                    strokeWidth={2.25}
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-semibold">
+                      <span className="sr-only">{t.issues.severity[i.severity] ?? i.severity}: </span>
+                      {i.message}
+                    </p>
+                    <p className="figures text-xs text-ink-2">
+                      {[t.issues.severity[i.severity] ?? i.severity, i.code, i.unit_key,
+                        i.start_ms != null ? `${clock(i.start_ms)}–${clock(i.end_ms)}` : null]
+                        .filter(Boolean)
+                        .join(" · ")}
+                    </p>
+                    {i.resolution && <p className="mt-1 text-sm text-ink-2">{i.resolution}</p>}
+                    {accepting === i.id && <AcceptForm jobId={jobId} issue={i} onDone={() => setAccepting(null)} />}
+                  </div>
+                  {i.status === "open" && accepting !== i.id && (
+                    <button type="button" className="btn btn-secondary" onClick={() => setAccepting(i.id)}>
+                      {t.issues.accept}
+                    </button>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </Section>
+  );
+}

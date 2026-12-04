@@ -6,7 +6,10 @@ import { useLiveEvents } from "./api/events";
 import { Layout } from "./components/Layout";
 import { NoSession } from "./components/NoSession";
 import { t } from "./i18n/pt-BR";
+import { Dashboard } from "./pages/Dashboard";
+import { JobDetail } from "./pages/JobDetail";
 import { Placeholder } from "./pages/Placeholder";
+import { Queue } from "./pages/Queue";
 
 function makeClient(): QueryClient {
   return new QueryClient({
@@ -36,11 +39,11 @@ export function App() {
       <BrowserRouter>
         <Routes>
           <Route element={<Layout />}>
-            <Route index element={<Placeholder title={t.nav.dashboard} />} />
+            <Route index element={<Dashboard />} />
             <Route path="biblioteca" element={<Placeholder title={t.nav.library} />} />
             <Route path="novo" element={<Placeholder title={t.nav.newJob} />} />
-            <Route path="fila" element={<Placeholder title={t.nav.queue} />} />
-            <Route path="fila/:jobId" element={<Placeholder title={t.nav.queue} />} />
+            <Route path="fila" element={<Queue />} />
+            <Route path="fila/:jobId" element={<JobDetail />} />
           </Route>
         </Routes>
       </BrowserRouter>
