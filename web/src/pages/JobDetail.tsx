@@ -1,8 +1,9 @@
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
+import { Ban, Check, ChevronLeft, Circle, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { API_BASE, api } from "../api/client";
+import { api } from "../api/client";
+import { type JobEvent, onJobEvent } from "../api/events";
 import type { Job } from "../api/types";
 import { ErrorBox } from "../components/ErrorBox";
 import { ExportPanel } from "../components/ExportPanel";
@@ -15,23 +16,37 @@ import { StatusBadge } from "../components/StatusBadge";
 import { t } from "../i18n/pt-BR";
 import { when } from "../lib/format";
 
-type LiveEvent = { id: number; type: string; task_id: string | null; created_at: string };
-
-function useJobEvents(jobId: string): LiveEvent[] {
-  const [events, setEvents] = useState<LiveEvent[]>([]);
-  useEffect(() => {
-    const es = new EventSource(`${API_BASE}/events?job=${encodeURIComponent(jobId)}`);
-    es.addEventListener("job", (e) => {
-      try {
-        const ev = JSON.parse(String((e as MessageEvent).data)) as LiveEvent;
+function useJobEvents(jobId: string): JobEvent[] {
+  const [events, setEvents] = useState<JobEvent[]>([]);
+  useEffect(
+    () =>
+      onJobEvent((ev) => {
+        if (ev.job_id !== jobId) return;
         setEvents((prev) => [ev, ...prev.filter((p) => p.id !== ev.id)].slice(0, 50));
-      } catch {
-        /* malformed frame: ignore */
-      }
-    });
-    return () => es.close();
-  }, [jobId]);
+      }),
+    [jobId],
+  );
   return events;
+}
+
+const TASK_ICON: Record<string, LucideIcon> = {
+  succeeded: Check,
+  failed: CircleX,
+  running: LoaderCircle,
+  cancelled: Ban,
+  blocked: Ban,
+};
+
+/** A task's state as glyph plus word: never colour alone. */
+function TaskState({ state }: { state: string }) {
+  const Icon = TASK_ICON[state] ?? Circle;
+  const tone = state === "failed" ? "font-semibold text-pencil" : state === "running" ? "text-carbon" : "text-ink";
+  return (
+    <span className={`inline-flex items-center gap-1.5 ${tone}`}>
+      <Icon aria-hidden="true" className="size-3.5 shrink-0" strokeWidth={2.25} />
+      {t.task.state[state] ?? state}
+    </span>
+  );
 }
 
 export function JobDetail() {
@@ -79,6 +94,7 @@ export function JobDetail() {
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
                   <tr className="border-b border-rule-2">
+                    <th className="form-label py-1.5 pr-4 font-semibold">{t.detail.stage}</th>
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.queue.state}</th>
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.detail.unit}</th>
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.detail.engine}</th>
@@ -89,11 +105,9 @@ export function JobDetail() {
                 <tbody>
                   {j.tasks.map((task) => (
                     <tr key={task.id} className="border-b border-rule">
+                      <td className="py-1.5 pr-4 whitespace-nowrap">{t.stage[task.stage] ?? task.stage}</td>
                       <td className="py-1.5 pr-4 whitespace-nowrap">
-                        {t.stage[task.stage] ?? task.stage}{" "}
-                        <span className={task.state === "failed" ? "font-semibold text-pencil" : "text-ink-2"}>
-                          ({t.task.state[task.state] ?? task.state})
-                        </span>
+                        <TaskState state={task.state} />
                       </td>
                       <td className="figures py-1.5 pr-4">{task.unit_key}</td>
                       <td className="py-1.5 pr-4 text-ink-2">{task.engine_id}</td>

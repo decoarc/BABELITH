@@ -4,6 +4,10 @@ import { fakeApi, jobItem, renderAt } from "../test/fakeApi";
 import { JobDetail } from "./JobDetail";
 
 class SilentEventSource {
+  static opened = 0;
+  constructor() {
+    SilentEventSource.opened += 1;
+  }
   addEventListener() {}
   close() {}
 }
@@ -75,8 +79,17 @@ describe("JobDetail", () => {
       "GET /jobs/j1/issues": { items: [{ ...issue, severity: "info", message: "voz sem ritmo calibrado" }], next_cursor: null },
     });
     renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
-    expect(await screen.findByText("(concluída)")).toBeInTheDocument();
-    expect(screen.queryByText("(succeeded)")).toBeNull();
+    expect(await screen.findByRole("columnheader", { name: "Etapa" })).toBeInTheDocument();
+    expect(screen.getByRole("cell", { name: /concluída/ })).toBeInTheDocument();
+    expect(screen.queryByText(/succeeded/)).toBeNull();
     expect(await screen.findByText(/^Informação/)).toBeInTheDocument();
+  });
+
+  it("opens no stream of its own", async () => {
+    fakeApi({ "GET /jobs/j1": job, "GET /jobs/j1/issues": { items: [], next_cursor: null } });
+    const before = SilentEventSource.opened;
+    renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
+    await screen.findByRole("columnheader", { name: "Etapa" });
+    expect(SilentEventSource.opened).toBe(before);
   });
 });

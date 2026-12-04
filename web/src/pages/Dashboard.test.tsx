@@ -39,4 +39,19 @@ describe("Dashboard", () => {
     expect(await screen.findByText("driver antigo")).toBeInTheDocument();
     expect(screen.queryByText("ffmpeg 7")).toBeNull();
   });
+
+  it("says the queue waits for a stopped worker and offers to start it", async () => {
+    api({ status: "stopped", pid: null });
+    renderAt("/", "/", <Dashboard />);
+    expect(await screen.findByText(/3 jobs esperam o worker/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Iniciar worker" })).toBeEnabled();
+  });
+
+  it("does not repeat the worker state when nothing waits", async () => {
+    api({});
+    renderAt("/", "/", <Dashboard />);
+    await screen.findByRole("link", { name: /Falhou/ });
+    expect(screen.queryByText(/esperam o worker/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Iniciar worker" })).toBeNull();
+  });
 });

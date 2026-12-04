@@ -86,6 +86,8 @@ export const t = {
       quota: "Fila suspensa: quota do workspace excedida",
       disk: "Fila suspensa: pouco espaço em disco",
     } as Record<string, string>,
+    waiting: (n: number) =>
+      n === 1 ? "A fila está parada: 1 job espera o worker." : `A fila está parada: ${n} jobs esperam o worker.`,
     cleanup: "Rodar limpeza",
     cleanupLater: "Disponível no M7b. Por enquanto, rode no terminal:",
     jobs: "Jobs",
@@ -135,6 +137,7 @@ export const t = {
   detail: {
     back: "Fila",
     stages: "Etapas",
+    stage: "Etapa",
     tasks: "Tarefas",
     unit: "Unidade",
     engine: "Engine",
@@ -222,13 +225,13 @@ export const t = {
     lessons: "Aulas",
     noJob: "sem job",
     counts: {
-      ready: "prontas",
-      review: "em revisão",
-      failed: "com falha",
-      cancelled: "canceladas",
-      active: "em andamento",
-      no_job: "sem job",
-    } as Record<string, string>,
+      ready: (n: number) => (n === 1 ? "1 pronta" : `${n} prontas`),
+      review: (n: number) => `${n} em revisão`,
+      failed: (n: number) => `${n} com falha`,
+      cancelled: (n: number) => (n === 1 ? "1 cancelada" : `${n} canceladas`),
+      active: (n: number) => (n === 1 ? "1 pendente" : `${n} pendentes`),
+      no_job: (n: number) => `${n} sem job`,
+    } as Record<string, (n: number) => string>,
   },
   newJob: {
     target: "O que traduzir",

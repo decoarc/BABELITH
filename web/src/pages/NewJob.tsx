@@ -153,15 +153,16 @@ export function NewJob() {
                   ))}
                 </select>
                 {profile && profile.missing.length > 0 && (
-                  <div role="status" className="mt-2 text-sm text-pencil">
-                    <p className="flex items-center gap-1.5 font-semibold">
+                  <div role="status" className="mt-2 text-sm text-ink">
+                    <p className="flex items-center gap-1.5 font-semibold text-pencil">
                       <TriangleAlert aria-hidden="true" className="size-4" />
                       {t.newJob.missing}
                     </p>
                     <ul className="mt-1 list-disc pl-6">
                       {profile.missing.map((m) => (
                         <li key={`${m.stage}:${m.engine_id}`}>
-                          {m.engine_id} ({t.stage[m.stage] ?? m.stage}): {m.message}
+                          <span className="font-semibold">{m.engine_id}</span> ({t.stage[m.stage] ?? m.stage}):{" "}
+                          <span className="text-ink-2">{m.message}</span>
                         </li>
                       ))}
                     </ul>

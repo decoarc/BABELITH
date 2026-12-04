@@ -8,7 +8,10 @@ import { t } from "../i18n/pt-BR";
  */
 export function StageTakes({ stages }: { stages: Stage[] }) {
   return (
-    <ol className="flex flex-wrap gap-x-1 gap-y-3">
+    <ol
+      className="grid gap-x-1 gap-y-3"
+      style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}
+    >
       {stages.map((s) => {
         const complete = s.total > 0 && s.done === s.total;
         const failed = s.failed > 0;
@@ -24,7 +27,7 @@ export function StageTakes({ stages }: { stages: Stage[] }) {
                 : t.detail.take.empty;
         const label = t.stage[s.stage] ?? s.stage;
         return (
-          <li key={s.stage} className="w-24" aria-label={`${label}: ${status}`} title={status}>
+          <li key={s.stage} className="min-w-0" aria-label={`${label}: ${status}`} title={status}>
             <div className="form-label truncate">{label}</div>
             <div
               aria-hidden="true"
@@ -32,7 +35,7 @@ export function StageTakes({ stages }: { stages: Stage[] }) {
                 failed
                   ? "border-pencil bg-pencil-wash text-pencil"
                   : complete
-                    ? "border-ink bg-ink text-paper"
+                    ? "border-ink bg-paper text-ink"
                     : s.running > 0
                       ? "border-carbon bg-carbon-wash text-carbon"
                       : started

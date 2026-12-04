@@ -30,8 +30,8 @@ export function WorkerPanel() {
   const Icon = ICON[status] ?? CirclePause;
   const busy = status === "starting" || status === "stopping" || action.isPending;
   return (
-    <section aria-labelledby="worker-title" className="border-t border-canary-2 px-4 py-4">
-      <h2 id="worker-title" className="form-label text-canary-ink">
+    <section aria-labelledby="worker-title" className="border-t border-canary-2 px-2 py-4 xl:px-4">
+      <h2 id="worker-title" className="form-label sr-only text-canary-ink xl:not-sr-only">
         {t.worker.label}
       </h2>
       <p className="mt-1.5 flex items-center gap-2 font-semibold text-ink" aria-live="polite">
@@ -40,38 +40,43 @@ export function WorkerPanel() {
           className={`size-4 shrink-0 ${status === "running" ? "text-carbon" : "text-canary-ink"} ${busy ? "animate-spin" : ""}`}
           strokeWidth={2.25}
         />
-        <span>{t.worker.status[status] ?? t.worker.unknown}</span>
+        <span className="sr-only xl:not-sr-only" title={t.worker.status[status]}>
+          {t.worker.status[status] ?? t.worker.unknown}
+        </span>
         {w?.pid != null && status !== "stopped" && (
-          <span className="figures ml-auto text-xs font-normal text-canary-ink">{t.worker.pid(w.pid)}</span>
+          <span className="figures ml-auto hidden text-xs font-normal text-canary-ink xl:inline">{t.worker.pid(w.pid)}</span>
         )}
       </p>
       {w?.suspended_reason && (
-        <p className="mt-1 text-xs text-canary-ink">{t.worker.suspended(w.suspended_reason)}</p>
+        <p className="mt-1 hidden text-xs text-canary-ink xl:block">{t.dashboard.suspended[w.suspended_reason] ?? t.worker.suspended(w.suspended_reason)}</p>
       )}
       {status === "stopped" && w?.last_exit_code != null && w.last_exit_code !== 0 && (
-        <p className="mt-1 text-xs font-semibold text-pencil">{t.worker.exitCode(w.last_exit_code)}</p>
+        <p className="mt-1 hidden text-xs font-semibold text-pencil xl:block">{t.worker.exitCode(w.last_exit_code)}</p>
       )}
-      {status === "external" && <p className="mt-1 text-xs text-canary-ink">{t.worker.external}</p>}
+      {status === "external" && <p className="mt-1 hidden text-xs text-canary-ink xl:block">{t.worker.external}</p>}
       <div className="mt-3">
         {status === "stopped" && (
           <button
             type="button"
-            className="btn btn-primary w-full justify-center"
+            className="btn btn-primary w-full justify-center px-0 xl:px-3"
             disabled={busy}
+            title={t.worker.start}
             onClick={() => action.mutate("start")}
           >
-            {t.worker.start}
+            <CirclePlay aria-hidden="true" className="size-4 xl:hidden" />
+            <span className="sr-only xl:not-sr-only">{t.worker.start}</span>
           </button>
         )}
         {(status === "running" || status === "stopping") && (
           <button
             type="button"
-            className="btn btn-danger w-full justify-center"
+            className="btn btn-danger w-full justify-center px-0 xl:px-3"
             disabled={busy}
             title={t.worker.stopHint}
             onClick={() => action.mutate("stop")}
           >
-            {t.worker.stop}
+            <CirclePause aria-hidden="true" className="size-4 xl:hidden" />
+            <span className="sr-only xl:not-sr-only">{t.worker.stop}</span>
           </button>
         )}
       </div>

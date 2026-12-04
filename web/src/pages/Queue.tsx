@@ -8,7 +8,7 @@ import { PageHeader } from "../components/Layout";
 import { ProgressBar } from "../components/ProgressBar";
 import { StatusBadge } from "../components/StatusBadge";
 import { t } from "../i18n/pt-BR";
-import { canDo, whyNot, type JobAction } from "../lib/actions";
+import { canDo, type JobAction } from "../lib/actions";
 
 type Page<T> = { items: T[]; next_cursor: string | null };
 type Course = { id: string; title: string };
@@ -77,32 +77,26 @@ function RowActions({ job, onError }: { job: JobItem; onError: (e: unknown) => v
       </div>
     );
   }
-  const toggle: JobAction = canDo("resume", job.state) ? "resume" : "pause";
-  const button = (a: JobAction, label: string) => (
-    <button
-      type="button"
-      className="btn btn-secondary"
-      disabled={!canDo(a, job.state) || act.isPending}
-      title={whyNot(a, job.state)}
-      onClick={() => act.mutate(a)}
-    >
-      {label}
-    </button>
-  );
+  // Only what this job allows right now: dead buttons on every finished line are noise.
+  const button = (a: JobAction, label: string) =>
+    canDo(a, job.state) && (
+      <button type="button" className="btn btn-secondary" disabled={act.isPending} onClick={() => act.mutate(a)}>
+        {label}
+      </button>
+    );
   return (
     <div className="flex items-center justify-end gap-2">
-      {button(toggle, toggle === "resume" ? t.queue.resume : t.queue.pause)}
+      {button("resume", t.queue.resume)}
+      {button("pause", t.queue.pause)}
       {button("retry", t.queue.retry)}
-      <span className="w-3" aria-hidden="true" />
-      <button
-        type="button"
-        className="btn btn-danger"
-        disabled={!canDo("cancel", job.state)}
-        title={whyNot("cancel", job.state)}
-        onClick={() => setConfirming(true)}
-      >
-        {t.queue.cancel}
-      </button>
+      {canDo("cancel", job.state) && (
+        <>
+          <span className="w-3" aria-hidden="true" />
+          <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>
+            {t.queue.cancel}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -168,14 +162,15 @@ export function Queue() {
         {jobs.error ? (
           <ErrorBox error={jobs.error} onRetry={() => void jobs.refetch()} />
         ) : (
-          <table className="w-full border-collapse text-left">
+          <div className="overflow-x-auto">
+        <table className="w-full min-w-[44rem] border-collapse text-left">
             <thead>
               <tr className="border-y border-rule-2">
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.media}</th>
-                <th className="form-label py-2 pr-4 font-semibold">{t.queue.mode}</th>
+                <th className="form-label hidden py-2 pr-4 font-semibold xl:table-cell">{t.queue.mode}</th>
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.state}</th>
                 <th className="form-label py-2 pr-4 text-right font-semibold">{t.queue.priority}</th>
-                <th className="form-label w-56 py-2 pr-4 font-semibold">{t.queue.progress}</th>
+                <th className="form-label w-56 min-w-52 py-2 pr-4 font-semibold">{t.queue.progress}</th>
                 <th className="form-label py-2 text-right font-semibold">{t.queue.actions}</th>
               </tr>
             </thead>
@@ -195,9 +190,10 @@ export function Queue() {
                     <span className="block truncate text-xs text-ink-2">
                       {(j.course_id && courseName.get(j.course_id)) || t.common.none} ·{" "}
                       {t.detail.lang(j.source_locale, j.target_locale)}
+                      <span className="xl:hidden"> · {t.mode[j.mode] ?? j.mode}</span>
                     </span>
                   </td>
-                  <td className="py-2.5 pr-4 text-sm text-ink-2">{t.mode[j.mode] ?? j.mode}</td>
+                  <td className="hidden py-2.5 pr-4 text-sm text-ink-2 xl:table-cell">{t.mode[j.mode] ?? j.mode}</td>
                   <td className="py-2.5 pr-4">
                     <StatusBadge state={j.state} />
                   </td>
@@ -214,6 +210,7 @@ export function Queue() {
               ))}
             </tbody>
           </table>
+        </div>
         )}
         {jobs.isLoading && <p className="py-6 text-ink-2">{t.common.loading}</p>}
         {jobs.isSuccess && rows.length === 0 && <p className="py-6 text-ink-2">{t.queue.empty}</p>}

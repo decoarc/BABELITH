@@ -13,7 +13,7 @@
   --color-canary-ink: oklch(0.32 0.05 85);
   --color-ink: oklch(0.25 0.04 270);
   --color-ink-2: oklch(0.45 0.03 270);
-  --color-ink-3: oklch(0.58 0.02 270);
+  --color-ink-3: oklch(0.52 0.02 270);
   --color-rule: oklch(0.86 0.025 255);
   --color-rule-2: oklch(0.7 0.035 260);
   --color-carbon: oklch(0.45 0.17 272);
@@ -161,6 +161,14 @@
     background: white;
     color: var(--color-ink);
     font-size: var(--text-sm);
+  }
+  select.field {
+    appearance: none;
+    padding-right: 1.75rem;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23464b5e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 0.4rem center;
+    background-size: 1rem;
   }
   .field:hover {
     border-color: var(--color-ink-3);

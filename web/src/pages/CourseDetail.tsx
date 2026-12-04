@@ -54,8 +54,8 @@ export function CourseDetail() {
             {Object.entries(c.counts)
               .filter(([, n]) => n > 0)
               .map(([k, n]) => (
-                <span key={k}>
-                  <strong className="text-ink">{n}</strong> {t.course.counts[k] ?? k}
+                <span key={k} className="text-ink">
+                  {t.course.counts[k]?.(n) ?? `${n} ${k}`}
                 </span>
               ))}
           </p>
@@ -79,13 +79,13 @@ export function CourseDetail() {
                 {c.rows.map((r, i) => (
                   <tr key={r.media_id} className="border-b border-rule hover:bg-paper-2">
                     <td className="figures w-10 py-2 pr-2 text-right text-ink-3">{i + 1}</td>
-                    <td className="max-w-md py-2 pr-4">
+                    <td className="w-full max-w-0 py-2 pr-4">
                       <span className="block truncate font-semibold" title={r.path}>
                         {r.path}
                       </span>
                     </td>
-                    <td className="figures py-2 pr-4 text-right text-ink-2">{duration(r.duration_ms)}</td>
-                    <td className="py-2 pr-4">
+                    <td className="figures py-2 pr-6 text-right whitespace-nowrap text-ink-2">{duration(r.duration_ms)}</td>
+                    <td className="py-2 pr-4 whitespace-nowrap">
                       {r.state && r.job_id ? (
                         <Link to={`/fila/${r.job_id}`} className="hover:underline">
                           <StatusBadge state={r.state} />
@@ -94,7 +94,7 @@ export function CourseDetail() {
                         <span className="text-sm text-ink-3">{t.course.noJob}</span>
                       )}
                     </td>
-                    <td className="py-2 text-right">
+                    <td className="py-2 text-right whitespace-nowrap">
                       {!r.job_id && (
                         <Link to={`/novo?media=${encodeURIComponent(r.media_id)}`} className="text-sm font-semibold text-carbon hover:underline">
                           {t.nav.newJob}

@@ -29,9 +29,17 @@ describe("Queue", () => {
     renderAt("/fila", "/fila", <Queue />);
     expect(within(await row("Aula j1 明.mp4")).getByRole("button", { name: /Retomar/ })).toBeEnabled();
     expect(within(await row("Aula j2 明.mp4")).queryByRole("button", { name: /Retomar/ })).toBeNull();
-    const retry = within(await row("Aula j2 明.mp4")).getByRole("button", { name: /Tentar de novo/ });
-    expect(retry).toBeDisabled();
-    expect(retry.title).not.toBe("");
+    expect(within(await row("Aula j2 明.mp4")).queryByRole("button", { name: /Tentar de novo/ })).toBeNull();
+  });
+
+  it("shows no dead actions on a finished job", async () => {
+    fakeApi({
+      "GET /jobs": { items: [jobItem("j4", "completed")], next_cursor: null },
+      "GET /courses": { items: [], next_cursor: null },
+    });
+    renderAt("/fila", "/fila", <Queue />);
+    const r = await row("Aula j4 明.mp4");
+    expect(within(r).queryAllByRole("button")).toEqual([]);
   });
 
   it("asks before cancelling", async () => {

@@ -115,7 +115,7 @@ export function IssueList({ jobId }: { jobId: string }) {
             const info = i.severity === "info";
             const Icon = blocker ? CircleX : info ? Info : TriangleAlert;
             return (
-              <li key={i.id} className="border-b border-rule py-2.5 last:border-b-0">
+              <li key={i.id} className={`border-b border-rule py-2.5 last:border-b-0 ${i.status === "open" ? "-mx-2 bg-pink/50 px-2" : ""}`}>
                 <div className="flex items-start gap-2.5">
                   <Icon
                     aria-hidden="true"

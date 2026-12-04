@@ -1,5 +1,5 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CircleX, TriangleAlert } from "lucide-react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { CircleAlert, CirclePause, CircleX, TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "../api/client";
 import type { Summary, Worker } from "../api/types";
@@ -15,35 +15,52 @@ type Doctor = { overall: string; created_at: string; checks: Check[] };
 
 const STATE_ORDER = Object.keys(t.job.state);
 
-function WorkerBlock() {
+/** What the queue needs from the person right now: a suspension, or a stopped worker with
+ * work waiting. The worker's own state lives in the rail; nothing here repeats it. */
+function QueueNeeds({ summary }: { summary: Summary | undefined }) {
+  const qc = useQueryClient();
   const worker = useQuery({ queryKey: ["worker"], queryFn: () => api.get<Worker>("/worker") });
+  const start = useMutation({
+    mutationFn: () => api.post<Worker>("/worker/start"),
+    onSuccess: (w) => qc.setQueryData(["worker"], w),
+  });
   const w = worker.data;
   if (worker.error) return <ErrorBox error={worker.error} />;
   const reason = w?.suspended_reason;
-  return (
-    <div>
-      <p className="text-lg font-semibold">
-        <span>{w ? (t.worker.status[w.status] ?? w.status) : t.common.loading}</span>{" "}
-        {w?.pid != null && <span className="figures ml-1 text-sm font-normal text-ink-2">{t.worker.pid(w.pid)}</span>}
-      </p>
-      {reason && (
-        <div role="status" className="mt-3 bg-pink px-3 py-3 text-pink-ink">
-          <p className="flex items-center gap-2 font-semibold">
-            <TriangleAlert aria-hidden="true" className="size-4 shrink-0" strokeWidth={2.25} />
-            {t.dashboard.suspended[reason] ?? t.worker.suspended(reason)}
-          </p>
-          <div className="mt-2 flex flex-wrap items-center gap-3">
-            <button type="button" className="btn btn-secondary" disabled title={t.dashboard.cleanupLater}>
-              {t.dashboard.cleanup}
-            </button>
-            <span className="text-xs">
-              {t.dashboard.cleanupLater} <code className="figures font-semibold">babelith gc</code>
-            </span>
-          </div>
+  const waiting = summary?.jobs_by_state.queued ?? 0;
+  if (reason) {
+    return (
+      <div role="status" className="bg-pink px-3 py-3 text-pink-ink">
+        <p className="flex items-center gap-2 font-semibold">
+          <TriangleAlert aria-hidden="true" className="size-4 shrink-0" strokeWidth={2.25} />
+          {t.dashboard.suspended[reason] ?? t.worker.suspended(reason)}
+        </p>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <button type="button" className="btn btn-secondary" disabled title={t.dashboard.cleanupLater}>
+            {t.dashboard.cleanup}
+          </button>
+          <span className="text-xs">
+            {t.dashboard.cleanupLater} <code className="figures font-semibold">babelith gc</code>
+          </span>
         </div>
-      )}
-    </div>
-  );
+      </div>
+    );
+  }
+  if (w?.status === "stopped" && waiting > 0) {
+    return (
+      <div role="status" className="flex flex-wrap items-center justify-between gap-3 border-b border-rule pb-3">
+        <p className="flex items-center gap-2 font-semibold">
+          <CirclePause aria-hidden="true" className="size-4 shrink-0 text-ink-2" strokeWidth={2.25} />
+          {t.dashboard.waiting(waiting)}
+        </p>
+        <button type="button" className="btn btn-primary" disabled={start.isPending} onClick={() => start.mutate()}>
+          {t.worker.start}
+        </button>
+        {start.error && <ErrorBox error={start.error} />}
+      </div>
+    );
+  }
+  return null;
 }
 
 function JobsBlock({ summary }: { summary: Summary }) {
@@ -151,9 +168,7 @@ export function Dashboard() {
       <PageHeader title={t.nav.dashboard} />
       <div className="grid gap-x-12 gap-y-8 px-8 py-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="space-y-8">
-          <Section title={t.dashboard.worker}>
-            <WorkerBlock />
-          </Section>
+          <QueueNeeds summary={s} />
           <Section title={t.dashboard.jobs}>
             {summary.error ? (
               <ErrorBox error={summary.error} onRetry={() => void summary.refetch()} />

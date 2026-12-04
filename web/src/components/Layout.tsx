@@ -10,13 +10,17 @@ const NAV: { to: string; label: string; icon: LucideIcon; end?: boolean }[] = [
   { to: "/fila", label: t.nav.queue, icon: ListOrdered },
 ];
 
-/** The shell: canary rail (wordmark, navigation, worker) beside the white sheet. */
+/** The shell: canary rail (wordmark, navigation, worker) beside the white sheet. Below 1280 px
+ * (a 1920 screen at 150 % scaling) the rail folds to its icons so the sheet keeps its columns. */
 export function Layout() {
   return (
     <div className="flex min-h-screen bg-paper">
-      <aside className="sticky top-0 flex h-screen w-56 shrink-0 flex-col border-r border-canary-2 bg-canary">
+      <aside className="sticky top-0 flex h-screen w-14 shrink-0 flex-col xl:w-56 border-r border-canary-2 bg-canary">
         <div className="px-4 pt-5 pb-4">
-          <span className="text-base font-bold tracking-[0.18em] text-ink">{t.app.name}</span>
+          <span className="text-base font-bold tracking-[0.18em] text-ink" title={t.app.name}>
+            <span className="xl:hidden" aria-hidden="true">B</span>
+            <span className="sr-only xl:not-sr-only">{t.app.name}</span>
+          </span>
         </div>
         <nav aria-label={t.app.mainNav} className="flex-1 px-2">
           <ul className="space-y-0.5">
@@ -25,6 +29,7 @@ export function Layout() {
                 <NavLink
                   to={to}
                   end={end}
+                  title={label}
                   className={({ isActive }) =>
                     `flex h-9 items-center gap-2.5 rounded-sm px-2.5 font-semibold transition-colors duration-150 ${
                       isActive
@@ -34,7 +39,7 @@ export function Layout() {
                   }
                 >
                   <Icon aria-hidden="true" className="size-4 shrink-0" strokeWidth={2} />
-                  {label}
+                  <span className="sr-only xl:not-sr-only">{label}</span>
                 </NavLink>
               </li>
             ))}
