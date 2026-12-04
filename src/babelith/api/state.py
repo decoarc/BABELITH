@@ -5,12 +5,13 @@ from __future__ import annotations
 import secrets
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
+from babelith.api.operations import OperationRegistry
 from babelith.api.readdb import make_read_engine, write_retry
 from babelith.api.schemas import DoctorOut
 from babelith.api.security import SessionSecurity
@@ -28,6 +29,7 @@ class ApiState:
     supervisor: WorkerSupervisor | None = None
     doctor_cache: tuple[float, DoctorOut] | None = None
     usage_cache: tuple[float, int] | None = None
+    operations: OperationRegistry = field(default_factory=OperationRegistry)
     write_tries: int = 5
     write_sleep_s: float = 0.2
 

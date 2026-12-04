@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import PurePath
-from typing import Literal
+from pathlib import Path, PurePath
+from typing import Any, Literal
 
 from fastapi import APIRouter, Header, Request
 from sqlalchemy import case, func, select
@@ -12,21 +12,26 @@ from sqlalchemy.orm import Session
 
 from babelith.api.deps import api_state, require
 from babelith.api.errors import ApiError
+from babelith.api.operations import Operation
 from babelith.api.pagination import LimitQuery, Page, decode_cursor, encode_cursor
 from babelith.api.schemas import (
     AcceptIn,
+    ExportIn,
+    ExportResultOut,
     IssueOut,
     JobCreate,
     JobCreateItem,
     JobCreateOut,
     JobItem,
     JobOut,
+    OperationRef,
     PriorityIn,
     Progress,
     StageOut,
     TaskOut,
 )
 from babelith.application.courses import create_course_jobs
+from babelith.application.exports import export_job_result, missing_units
 from babelith.application.issues import accept_issue, list_issues
 from babelith.application.jobs import (
     JobRequest,
@@ -39,7 +44,7 @@ from babelith.application.jobs import (
     set_job_priority,
     stage_progress,
 )
-from babelith.domain.states import JobMode, TaskState
+from babelith.domain.states import JobMode, JobState, TaskState
 from babelith.engines.registry import load_registry
 from babelith.infrastructure.db.models import Course, Job, MediaAsset, ReviewIssue, Task
 
@@ -221,3 +226,32 @@ def accept(request: Request, job_id: str, issue_id: str, body: AcceptIn) -> Issu
         return _issue_out(accept_issue(s, job_id, issue_id, body.reason))
 
     return api_state(request).run_write(run)
+
+
+@router.post("/jobs/{job_id}/exports", status_code=202)
+def export(request: Request, job_id: str, body: ExportIn) -> OperationRef:
+    """Export as an operation. ``export_job_result`` only reads the database, so it runs on the
+    read-only engine and never holds the worker's write lock during a long mux."""
+    st = api_state(request)
+    with st.read() as s:
+        require(s, Job, job_id, "job")
+    exports = st.ctx.ws.exports_dir
+
+    def rel(p: Path) -> str:
+        try:
+            return p.resolve().relative_to(exports.resolve()).as_posix()
+        except ValueError:
+            return p.name
+
+    def run(_op: Operation) -> dict[str, Any]:
+        with st.read() as s:
+            res = export_job_result(s, st.ctx.ws, job_id, body.format)
+            job = require(s, Job, job_id, "job")
+            missing = missing_units(s, job_id) if job.state == JobState.needs_review else 0
+        out = ExportResultOut(job_id=job_id, files=[rel(p) for p in res.paths],
+                              manifest=rel(res.manifest) if res.manifest else None,
+                              dropped=list(res.dropped), warnings=list(res.warnings),
+                              missing_units=missing)  # fmt: skip
+        return out.model_dump()
+
+    return OperationRef(operation_id=st.operations.submit("export", run).id)

@@ -225,3 +225,88 @@ class AcceptIn(BaseModel):
         if not v:
             raise ValueError("informe o motivo")
         return v
+
+
+# ---------------------------------------------------------------- import and export
+class ImportRootIn(BaseModel):
+    path: str = Field(max_length=4096)
+
+
+class ImportRootOut(BaseModel):
+    index: int
+    path: str
+    exists: bool
+
+
+class BrowseMedia(BaseModel):
+    name: str
+    size: int
+
+
+class BrowseOut(BaseModel):
+    rel: str
+    dirs: list[str]
+    media: list[BrowseMedia]
+
+
+class ImportIn(BaseModel):
+    root_index: int
+    rel: str = ""
+    recursive: bool = True
+
+
+class PreviewItem(BaseModel):
+    rel_path: str
+    size: int
+
+
+class PreviewOut(BaseModel):
+    items: list[PreviewItem]
+    total: int
+
+
+class ImportItemOut(BaseModel):
+    rel_path: str
+    status: Literal["imported", "existing", "failed"]
+    media_id: str | None
+    error_code: str | None
+    message: str | None
+
+
+class ImportResultOut(BaseModel):
+    course_id: str | None
+    items: list[ImportItemOut]
+
+
+class ExportIn(BaseModel):
+    format: Literal["srt", "vtt", "all"] = "all"
+
+
+class ExportResultOut(BaseModel):
+    job_id: str
+    files: list[str]
+    manifest: str | None
+    dropped: list[str]
+    warnings: list[str]
+    missing_units: int
+
+
+class OperationError(BaseModel):
+    code: str
+    message: str
+
+
+class OperationOut(BaseModel):
+    id: str
+    kind: Literal["import", "export"]
+    state: Literal["running", "succeeded", "failed"]
+    done: int
+    total: int | None
+    result: ImportResultOut | ExportResultOut | None
+    error: OperationError | None
+    started_at: str
+    finished_at: str | None
+
+
+class OperationRef(BaseModel):
+    operation_id: str

@@ -115,6 +115,7 @@ def import_media(
     recursive: bool,
     dry_run: bool = False,
     commit: Callable[[], None] | None = None,
+    on_item: Callable[[ImportItem], None] | None = None,
 ) -> ImportReport:
     """Import media under ``root``. ``commit`` is called after the course and after each item so
     a long import never holds the database write lock while probing/hashing the next file."""
@@ -136,6 +137,8 @@ def import_media(
     for p in discover(root, recursive, errors):
         report.items.append(_import_one(session, p, report.course_id, dry_run))
         flush()
+        if on_item is not None:
+            on_item(report.items[-1])
     for d, why in errors:
         report.items.append(ImportItem(d, "failed", error_code=ErrorCode.INVALID_INPUT,
                                        message=f"pasta ilegível: {why}"))  # fmt: skip
