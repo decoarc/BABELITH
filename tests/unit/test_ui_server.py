@@ -26,21 +26,53 @@ def _free_port() -> int:
         return int(s.getsockname()[1])
 
 
-def test_pick_port_skips_busy_port() -> None:
+def _port_of(sock: socket.socket) -> int:
+    try:
+        return int(sock.getsockname()[1])
+    finally:
+        sock.close()
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "0.0.0.0"])
+def test_pick_port_skips_busy_port(host: str) -> None:
     busy = socket.socket()
-    busy.bind(("127.0.0.1", 0))
+    busy.bind((host, 0))  # a wildcard listener must count as busy too (Windows)
     busy.listen()
     port = int(busy.getsockname()[1])
     try:
-        got = pick_port(port, span=20)
+        got = _port_of(pick_port(port, span=20))
         assert port < got <= port + 20
     finally:
         busy.close()
 
 
-def test_pick_port_keeps_free_port() -> None:
+def test_pick_port_keeps_free_port_and_holds_it() -> None:
     port = _free_port()
-    assert pick_port(port) == port
+    sock = pick_port(port)
+    try:
+        assert sock.getsockname()[1] == port
+        other = socket.socket()
+        with pytest.raises(OSError):
+            other.bind(("127.0.0.1", port))
+        other.close()
+    finally:
+        sock.close()
+
+
+def test_second_instance_while_first_starts_does_not_start_another(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from babelith.infrastructure.lock import WorkerLock
+
+    ctx = open_context(tmp_path / "ws")
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "index.html").write_text("x", "utf-8")
+    with WorkerLock(ctx.ws.ui_dir / "server.lock", "ui"):  # the first server, still starting
+        code = run_ui(ctx, open_browser_=False, port=None, web_dist=dist, wait_s=0.5)
+    assert code == 5
+    assert "já está abrindo" in capsys.readouterr().err
+    assert read_record(ctx.ws) is None
 
 
 def test_record_roundtrip(tmp_path: Path) -> None:

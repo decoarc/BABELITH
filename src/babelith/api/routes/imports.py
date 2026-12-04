@@ -98,7 +98,8 @@ def list_roots(request: Request) -> list[ImportRootOut]:
 @router.post("/import-roots")
 def add_root(request: Request, body: ImportRootIn) -> list[ImportRootOut]:
     st = api_state(request)
-    p = Path(body.path.strip()) if body.path.strip() else None
+    raw = body.path.strip().strip('"').strip()  # Explorer's "Copiar como caminho" adds quotes
+    p = Path(raw) if raw else None
     if p is None or not p.is_absolute():
         raise _bad_root("informe o caminho absoluto de uma pasta")
     if not p.is_dir():
@@ -109,6 +110,8 @@ def add_root(request: Request, body: ImportRootIn) -> list[ImportRootOut]:
     ws = st.ctx.ws.root.resolve()
     if resolved == ws or resolved.is_relative_to(ws):
         raise _bad_root("a pasta não pode ficar dentro do workspace do BABELITH")
+    if ws.is_relative_to(resolved):
+        raise _bad_root("a pasta contém o workspace do BABELITH; escolha uma subpasta só de aulas")
     with _roots_lock:
         roots = _roots(st)
         if any(str(Path(r).resolve()).casefold() == str(resolved).casefold() for r in roots):

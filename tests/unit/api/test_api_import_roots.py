@@ -55,6 +55,18 @@ def test_root_inside_workspace_is_refused(client: TestClient, api_state: ApiStat
         )
 
 
+def test_quoted_path_from_explorer_is_accepted(client: TestClient, root: Path) -> None:
+    r = client.post("/api/v1/import-roots", json={"path": f'"{root}"'})
+    assert r.status_code == 200, r.text
+    assert [x["path"] for x in r.json()] == [str(root)]
+
+
+def test_root_containing_workspace_is_refused(client: TestClient, api_state: ApiState) -> None:
+    parent = api_state.ctx.ws.root.parent
+    r = client.post("/api/v1/import-roots", json={"path": str(parent)})
+    assert (r.status_code, r.json()["code"]) == (400, "BAD_ROOT")
+
+
 def test_duplicate_root_is_refused(client: TestClient, root: Path) -> None:
     _add(client, root)
     r = client.post("/api/v1/import-roots", json={"path": str(root).upper()})

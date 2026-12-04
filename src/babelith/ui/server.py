@@ -22,10 +22,12 @@ import psutil
 from babelith.application.context import AppContext
 from babelith.domain.errors import BabelithError, ErrorCode
 from babelith.domain.ids import utcnow_iso
+from babelith.infrastructure.lock import WorkerAlreadyRunning, WorkerLock
 from babelith.infrastructure.workspace import Workspace
 
 DEFAULT_WEB_DIST = Path(__file__).resolve().parents[3] / "web" / "dist"
 EXIT_DEPENDENCY = 3
+EXIT_CONFLICT = 5
 
 
 @dataclass(frozen=True)
@@ -57,14 +59,32 @@ def read_record(ws: Workspace) -> ServerRecord | None:
         return None
 
 
-def pick_port(preferred: int, span: int = 20) -> int:
+def _answers(port: int) -> bool:
+    """Someone already accepts connections on loopback:port (a 0.0.0.0 listener included: on
+    Windows a 127.0.0.1 bind would succeed next to it and steal its loopback traffic)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2):
+            return True
+    except OSError:
+        return False
+
+
+def pick_port(preferred: int, span: int = 20) -> socket.socket:
+    """A listening socket on the first free port from ``preferred``; handed to uvicorn, so no
+    other program can take the port between the check and the bind."""
     for port in range(preferred, preferred + span + 1):
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
-            try:
-                s.bind(("127.0.0.1", port))
-            except OSError:
-                continue
-            return port
+        if _answers(port):
+            continue
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if sys.platform == "win32":
+            sock.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)  # pyright: ignore[reportAttributeAccessIssue,reportUnknownArgumentType,reportUnknownMemberType]
+        try:
+            sock.bind(("127.0.0.1", port))
+            sock.listen(128)
+        except OSError:
+            sock.close()
+            continue
+        return sock
     raise BabelithError(ErrorCode.INVALID_INPUT,
                         f"nenhuma porta livre entre {preferred} e {preferred + span}")  # fmt: skip
 
@@ -105,14 +125,53 @@ def _say(msg: str) -> None:
     print(msg, flush=True)
 
 
+def _wait_running(ws: Workspace, wait_s: float) -> ServerRecord | None:
+    deadline = time.monotonic() + wait_s
+    while True:
+        rec = read_record(ws)
+        if rec is not None and _healthy(rec.port):
+            return rec
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.3)
+
+
 def run_ui(
     ctx: AppContext,
     *,
     open_browser_: bool,
     port: int | None,
     web_dist: Path | None = None,
+    wait_s: float = 60.0,
 ) -> int:
-    """Run the server in the foreground until Ctrl+C or the console window closes."""
+    """Run the server in the foreground until Ctrl+C or the console window closes. One server
+    per workspace: ``<ws>/ui/server.lock`` is held for its whole life; a second launch waits for
+    the first to answer and just opens a new tab."""
+    ws = ctx.ws
+    dist = web_dist or Path(os.environ.get("BABELITH_WEB_DIST") or DEFAULT_WEB_DIST)
+    if not (dist / "index.html").is_file():
+        print("erro: a interface ainda não foi compilada. Rode uma vez:\n"
+              "  pnpm --dir web install\n  pnpm --dir web build", file=sys.stderr)  # fmt: skip
+        return EXIT_DEPENDENCY
+    lock = WorkerLock(ws.ui_dir / "server.lock", "ui")
+    try:
+        lock.__enter__()
+    except WorkerAlreadyRunning:
+        existing = _wait_running(ws, wait_s)
+        if existing is None:
+            print("erro: o BABELITH já está abrindo neste workspace, mas ainda não responde. "
+                  "Tente de novo em alguns segundos.", file=sys.stderr)  # fmt: skip
+            return EXIT_CONFLICT
+        url = open_browser(existing) if open_browser_ else bootstrap_url(existing)
+        _say(f"O BABELITH já está aberto: {url}")
+        return 0
+    try:
+        return _serve(ctx, open_browser_=open_browser_, port=port, dist=dist)
+    finally:
+        lock.__exit__(None, None, None)
+
+
+def _serve(ctx: AppContext, *, open_browser_: bool, port: int | None, dist: Path) -> int:
     import uvicorn
 
     from babelith.api.app import create_app
@@ -120,17 +179,8 @@ def run_ui(
     from babelith.ui.supervisor import WorkerSupervisor, worker_command
 
     ws = ctx.ws
-    existing = find_running(ws)
-    if existing is not None:
-        url = open_browser(existing) if open_browser_ else bootstrap_url(existing)
-        _say(f"O BABELITH já está aberto: {url}")
-        return 0
-    dist = web_dist or Path(os.environ.get("BABELITH_WEB_DIST") or DEFAULT_WEB_DIST)
-    if not (dist / "index.html").is_file():
-        print("erro: a interface ainda não foi compilada. Rode uma vez:\n"
-              "  pnpm --dir web install\n  pnpm --dir web build", file=sys.stderr)  # fmt: skip
-        return EXIT_DEPENDENCY
-    chosen = pick_port(port or ctx.settings.ui.port)
+    listener = pick_port(port or ctx.settings.ui.port)
+    chosen = int(listener.getsockname()[1])
     state = build_state(ctx, port=chosen, web_dist=dist,
                         launch_key=secrets.token_urlsafe(32))  # fmt: skip
     sup = WorkerSupervisor(ws, worker_command(ws.root), dict(os.environ),
@@ -161,9 +211,12 @@ def run_ui(
     write_record(ws, rec)
     threading.Thread(target=when_ready, daemon=True, name="ui-ready").start()
     try:
-        server.run()
+        server.run(sockets=[listener])
     finally:
         sup.close()
-        _record_path(ws).unlink(missing_ok=True)
+        mine = read_record(ws)
+        if mine is not None and mine.pid == os.getpid():
+            _record_path(ws).unlink(missing_ok=True)
         state.close()
+        listener.close()
     return 0
