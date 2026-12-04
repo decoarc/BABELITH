@@ -59,9 +59,9 @@ _NO_TELEMETRY: TelemetryConfig = {"tracing": False, "metrics": False, "logs": Fa
 
 def api_routers() -> list[APIRouter]:
     """Routers mounted under ``/api/v1`` (session + mutation guard apply to all of them)."""
-    from babelith.api.routes import worker
+    from babelith.api.routes import catalog, courses, jobs, system, worker
 
-    return [worker.router]
+    return [system.router, worker.router, catalog.router, courses.router, jobs.router]
 
 
 def create_app(

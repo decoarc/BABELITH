@@ -12,6 +12,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from babelith.api.readdb import make_read_engine
+from babelith.api.schemas import DoctorOut
 from babelith.api.security import SessionSecurity
 from babelith.application.context import AppContext
 from babelith.ui.supervisor import WorkerSupervisor
@@ -25,6 +26,8 @@ class ApiState:
     security: SessionSecurity
     web_dist: Path | None = None
     supervisor: WorkerSupervisor | None = None
+    doctor_cache: tuple[float, DoctorOut] | None = None
+    usage_cache: tuple[float, int] | None = None
     write_tries: int = 5
     write_sleep_s: float = 0.2
 

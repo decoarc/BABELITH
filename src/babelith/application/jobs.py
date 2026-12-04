@@ -369,6 +369,31 @@ def retry_job(session: Session, job_id: str, ws: Workspace | None = None) -> Job
     return job
 
 
+@dataclass(frozen=True)
+class StageProgress:
+    stage: str
+    done: int
+    total: int
+    running: int
+    failed: int
+
+
+def stage_progress(tasks: list[Task]) -> list[StageProgress]:
+    """Per-stage task counts in order of first appearance (ADR 0009 §11): no weighting."""
+    order: list[str] = []
+    counts: dict[str, list[int]] = {}
+    for t in tasks:
+        if t.stage not in counts:
+            order.append(t.stage)
+            counts[t.stage] = [0, 0, 0, 0]
+        c = counts[t.stage]
+        c[0] += t.state == TaskState.succeeded
+        c[1] += 1
+        c[2] += t.state == TaskState.running
+        c[3] += t.state == TaskState.failed
+    return [StageProgress(st, *counts[st]) for st in order]
+
+
 def _chunk_counts(tasks: list[Task]) -> dict[str, int]:
     asr = [t for t in tasks if t.stage == "asr"]
     return {
