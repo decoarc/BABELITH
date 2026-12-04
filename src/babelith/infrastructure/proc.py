@@ -150,13 +150,16 @@ class ProcessTree:
         env: Mapping[str, str],
         cwd: Path,
         stderr_path: Path,
+        *,
+        pipes: bool = True,
     ) -> ProcessTree:
+        """``pipes=False``: no stdin, stdout goes to the log too (long-lived children)."""
         stderr_path.parent.mkdir(parents=True, exist_ok=True)
         with stderr_path.open("ab") as err:
             popen: subprocess.Popen[bytes] = subprocess.Popen(
                 list(cmd),
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
+                stdin=subprocess.PIPE if pipes else subprocess.DEVNULL,
+                stdout=subprocess.PIPE if pipes else err,
                 stderr=err,
                 env=dict(env),
                 cwd=str(cwd),

@@ -111,6 +111,20 @@ class Workspace:
     def runtimes_registry(self) -> Path:
         return self.root / "runtimes.json"
 
+    @property
+    def stop_path(self) -> Path:
+        """Graceful stop request for the worker (ADR 0009 §5)."""
+        return self.root / "worker.stop"
+
+    @property
+    def worker_state_path(self) -> Path:
+        """Written by the running worker: pid, session and suspension reason."""
+        return self.root / "worker_state.json"
+
+    @property
+    def ui_dir(self) -> Path:
+        return self.root / "ui"
+
     @classmethod
     def open(cls, root: Path | None = None) -> Workspace:
         ws = cls(Path(root) if root is not None else default_workspace(os.environ))
