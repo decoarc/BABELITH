@@ -23,7 +23,11 @@ def test_second_worker_refused_and_lock_released_on_death(tmp_path: Path) -> Non
         assert e.value.holder is not None and e.value.holder["pid"] in family
         assert e.value.holder["worker_session_id"] == "wks_holder"
     finally:
-        holder.kill()
+        # the venv launcher's child is the real lock owner: kill both and wait for both
+        procs = [psutil.Process(holder.pid), *psutil.Process(holder.pid).children(recursive=True)]
+        for proc in procs:
+            proc.kill()
+        psutil.wait_procs(procs, timeout=10)
         holder.wait()
     with WorkerLock(lock, "wks_c"):  # o SO liberou o lock com a morte do processo
         pass

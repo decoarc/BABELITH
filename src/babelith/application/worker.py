@@ -16,7 +16,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from sqlalchemy import select
 from sqlalchemy.exc import OperationalError
@@ -56,6 +56,7 @@ from babelith.engines.registry import load_registry, require_engine, require_mod
 from babelith.engines.supervisor import EngineError, EngineRuntime
 from babelith.infrastructure.db.models import Chunk, Job, MediaAsset, Task
 from babelith.infrastructure.lock import WorkerLock
+from babelith.infrastructure.workspace import workspace_usage_bytes
 from babelith.util.canonical import canonical_json
 from babelith.util.hashing import sha256_file, sha256_hex
 
@@ -74,6 +75,11 @@ class WorkerSummary:
     cache_hits: int
     recovery: RecoveryReport
     suspended_disk_full: bool = False
+    suspended_reason: Literal["disk", "quota"] | None = None
+
+
+class _QuotaSuspended(Exception):
+    """Workspace usage at or above ``workspace_quota_mb`` (ADR 0008 §4): no job fails."""
 
 
 class _DiskSuspended(Exception):
@@ -94,15 +100,15 @@ def load_key(desc: EngineDescriptor, params: Mapping[str, Any]) -> str:
     return f"{desc.engine_id}:{sha256_hex(canonical_json(load))[:16]}"
 
 
-def _urgency(tj: tuple[Task, Job]) -> tuple[int, str, str, str]:
+def _urgency(tj: tuple[Task, Job]) -> tuple[int, int, int, str, str]:
     task, job = tj
-    return (-task.priority, job.created_at, task.unit_key, task.created_at)
+    return (-job.priority, -task.priority, job.seq, task.unit_key, task.created_at)
 
 
 def choose_batch(
     ready: Sequence[tuple[Task, Job]], key_of: Callable[[Task, Job], str]
 ) -> str | None:
-    """Key of the most urgent ready task: priority desc, job FIFO, unit_key, task FIFO."""
+    """Key of the most urgent ready task: job priority, task priority, job seq, unit, task."""
     if not ready:
         return None
     return key_of(*min(ready, key=_urgency))
@@ -199,10 +205,14 @@ class Worker:
 
     def _recover(self) -> RecoveryReport:
         with self.ctx.session() as s:
-            return recover(s, self.ctx.ws, self.session_id)
+            exe = self.ctx.settings.execution
+            return recover(s, self.ctx.ws, self.session_id, sample=exe.recovery_verify_sample,
+                           max_bytes=exe.recovery_verify_max_mb * 1024 * 1024,
+                           rng=self.rng)  # fmt: skip
 
     def run(self, until_idle: bool) -> WorkerSummary:
         suspended = False
+        reason: Literal["disk", "quota"] | None = None
         with WorkerLock(self.ctx.ws.lock_path, self.session_id):
             report = self._db(self._recover)
             log.info("worker iniciado", extra={"session": self.session_id,
@@ -225,15 +235,22 @@ class Worker:
                     idle_sleep = self.poll_s
                     self._run_engine_batch(key)
                 except _DiskSuspended:
-                    suspended = True
+                    suspended, reason = True, "disk"
                     log.warning("fila suspensa: espaço em disco abaixo do mínimo")
+                    if until_idle:
+                        break
+                    self.sleep(30.0)
+                except _QuotaSuspended:
+                    reason = "quota"
+                    log.warning("fila suspensa: quota do workspace excedida; rode babelith gc")
                     if until_idle:
                         break
                     self.sleep(30.0)
                 except OperationalError as e:  # still locked after retries: keep the worker up
                     log.warning("banco indisponível; aguardando", extra={"err": str(e)[:200]})
                     self.sleep(max(self.poll_s, 1.0))
-        return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report, suspended)
+        return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report, suspended,
+                             reason)  # fmt: skip
 
     def _key_of(self, task: Task, job: Job) -> str:
         desc = self.registry.get(task.engine_id)
@@ -246,10 +263,27 @@ class Worker:
     def _ready_for(self, key: str) -> list[tuple[Task, Job]]:
         return sorted((tj for tj in self._ready() if self._key_of(*tj) == key), key=_urgency)
 
+    def _check_quota(self, job_id: str) -> None:
+        """Once per engine batch (ADR 0008 §4): above the quota nothing starts; above the
+        high-water mark the batch runs with a ``quota_high`` event."""
+        quota_mb = self.ctx.settings.execution.workspace_quota_mb
+        if quota_mb is None:
+            return
+        used_mb = workspace_usage_bytes(self.ctx.ws) / (1024 * 1024)
+        if used_mb >= quota_mb:
+            raise _QuotaSuspended
+        if used_mb >= quota_mb * self.ctx.settings.execution.workspace_high_water:
+            log.warning("workspace perto da quota", extra={"used_mb": round(used_mb),
+                                                           "quota_mb": quota_mb})  # fmt: skip
+            with self.ctx.session() as s:
+                emit_event(s, job_id, "quota_high",
+                           {"used_mb": round(used_mb), "quota_mb": quota_mb})  # fmt: skip
+
     def _run_engine_batch(self, key: str) -> None:
         batch = self._ready_for(key)
         if not batch:
             return
+        self._db(lambda: self._check_quota(batch[0][1].id))
         engine_id = batch[0][0].engine_id
         try:
             desc = require_engine(self.registry, engine_id)
@@ -410,6 +444,8 @@ class Worker:
                 model=(model["model_id"], model["model_revision"]) if model else None,
             )  # fmt: skip
             roles = STAGE_OUTPUT_ROLES.get(task.stage, frozenset())
+            if task.stage == "extract_audio":
+                stages_mod.ensure_source_unchanged(media)
             if try_cache_hit(s, ws, claim, fp, roles):
                 return None
             return task, job, media, params, ins, chunk, fp

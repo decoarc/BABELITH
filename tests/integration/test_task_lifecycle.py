@@ -23,6 +23,7 @@ from babelith.infrastructure.artifacts import artifact_path, promote
 from babelith.infrastructure.db.models import (
     Artifact,
     Job,
+    JobEvent,
     Task,
     TaskAttempt,
     TaskDependency,
@@ -313,3 +314,69 @@ def test_spurious_cancelled_error_on_active_job_is_retried(
     assert c is not None
     fail_task(db_session, c, ErrorCode.CANCELLED, "runtime cancelado", EXE, RNG, utcnow())
     assert t.state == "retry_wait" and job.state == "running"  # job não foi cancelado
+
+
+def finished_job(s: Session, ws: Workspace, sha: str, payload: bytes = b"a") -> Job:
+    job = new_job(s, sha=sha)
+    for stage, typ in (("extract_audio", "audio_pcm16k"), ("asr", "asr_json")):
+        refresh_readiness(s, utcnow())
+        task = tasks_of(s, job)[stage]
+        c = start_task(s, ws, task.id, "w", EXE, utcnow())
+        assert c is not None
+        out = write(c.work_dir / f"{stage}.bin", payload + stage.encode() + sha.encode())
+        commit_task(s, ws, c, [(stage, out, typ, "bin")], f"fp_{stage}_{sha}", {})
+    assert job.state == "completed"
+    return job
+
+
+def test_recovery_samples_finished_jobs_and_requeues_corrupt(
+    db_session: Session, ws: Workspace
+) -> None:
+    job = finished_job(db_session, ws, "1" * 64)
+    art = db_session.scalars(select(Artifact).where(Artifact.type == "audio_pcm16k")).one()
+    artifact_path(ws, art).write_bytes(b"corrompido")
+    rep = recover(db_session, ws, "wks_new", sample=1.0, max_bytes=10**9, rng=random.Random(0))
+    assert rep.sampled_artifacts == 2 and rep.corrupt_finished == 1
+    t = tasks_of(db_session, job)
+    assert job.state == "queued" and job.desired_state == "active"
+    assert t["extract_audio"].state == "ready" and t["asr"].state == "pending"
+    ev = db_session.scalars(select(JobEvent).where(JobEvent.event_type == "artifact_corrupt")).one()
+    assert '"finished": true' in ev.payload_json
+
+
+def test_recovery_sample_zero_hashes_nothing(
+    db_session: Session, ws: Workspace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import babelith.application.tasks as tasks_mod
+
+    finished_job(db_session, ws, "2" * 64)
+    calls: list[str] = []
+    real = tasks_mod.verify
+    monkeypatch.setattr(tasks_mod, "verify", lambda s, w, a: calls.append(a.id) or real(s, w, a))
+    rep = recover(db_session, ws, "wks_new", sample=0.0, max_bytes=10**9)
+    assert calls == [] and rep.sampled_artifacts == 0
+
+
+def test_recovery_respects_max_bytes(db_session: Session, ws: Workspace) -> None:
+    for i in range(2):  # 4 artifacts of ~1 KB
+        finished_job(db_session, ws, str(i + 3) * 64, payload=b"x" * 1000)
+    rep = recover(db_session, ws, "wks_new", sample=1.0, max_bytes=2200, rng=random.Random(0))
+    assert rep.sampled_artifacts == 2 and rep.corrupt_finished == 0
+
+
+def test_recovery_sampling_never_revives_a_cancelled_job(
+    db_session: Session, ws: Workspace
+) -> None:
+    job = new_job(db_session, sha="9" * 64)
+    task = tasks_of(db_session, job)["extract_audio"]
+    c = start_task(db_session, ws, task.id, "w", EXE, utcnow())
+    assert c is not None
+    out = write(c.work_dir / "a.bin", b"audio")
+    commit_task(db_session, ws, c, [("extract_audio", out, "audio_pcm16k", "bin")], "fp_c", {})
+    cancel_job(db_session, job.id)
+    assert job.state == "cancelled"
+    art = db_session.scalars(select(Artifact).where(Artifact.type == "audio_pcm16k")).one()
+    artifact_path(ws, art).write_bytes(b"corrompido")
+    rep = recover(db_session, ws, "wks_new", sample=1.0, max_bytes=10**9, rng=random.Random(0))
+    assert rep.sampled_artifacts == 0 and rep.corrupt_finished == 0
+    assert job.state == "cancelled" and job.desired_state != "active"

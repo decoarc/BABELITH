@@ -189,3 +189,54 @@ def test_migration_0004_fit_budget(tmp_path: Path) -> None:
         s.add(FitBudget(job_id=job.id, unit_id="u1", round=2, budget_ms=800,
                         created_at=utcnow_iso()))  # fmt: skip
     eng.dispose()
+
+
+def test_migration_0005_backfills_seq_in_creation_order(tmp_path: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "s.sqlite3"
+    upgrade(db, "0004")
+    con = sqlite3.connect(db)
+    con.execute(
+        "INSERT INTO media_asset VALUES ('med_x', NULL, 'C:/a.mp4', ?, 1, 1, '{}', 1000, 1, 't')",
+        ("0" * 64,),
+    )
+    for jid, created in (("job_c", "2026-01-03"), ("job_a", "2026-01-01"), ("job_b", "2026-01-02")):
+        con.execute(
+            "INSERT INTO job (id, media_id, mode, source_locale, target_locale, profile_name,"
+            " profile_snapshot_json, config_hash, revision, state, desired_state, request_hash,"
+            " progress_done, progress_total, created_at, updated_at) VALUES"
+            " (?, 'med_x', 'subtitles', 'auto', 'pt-BR', 'fake', '{}', 'h', 1, 'queued',"
+            " 'active', 'r', 0, 0, ?, ?)",
+            (jid, created, created),
+        )
+    con.commit()
+    con.close()
+    upgrade(db)
+    con = sqlite3.connect(db)
+    rows = con.execute("SELECT id, seq, priority FROM job ORDER BY seq").fetchall()
+    con.close()
+    assert rows == [("job_a", 1, 0), ("job_b", 2, 0), ("job_c", 3, 0)]
+    downgrade(db, "0004")
+    upgrade(db)
+
+
+def test_seq_is_assigned_in_insert_order_within_one_flush(tmp_path: Path) -> None:
+    db = tmp_path / "q.sqlite3"
+    upgrade(db)
+    eng = make_engine(db)
+    with session_scope(eng) as s:
+        s.add(_media())
+        s.flush()
+        jobs = [_job("med_x") for _ in range(5)]
+        for j in jobs:
+            j.created_at = "2026-01-01T00:00:00.000Z"  # same millisecond
+            s.add(j)
+        s.flush()
+        assert [j.seq for j in jobs] == [1, 2, 3, 4, 5]
+        assert all(j.priority == 0 for j in jobs)
+        later = _job("med_x")
+        s.add(later)
+        s.flush()
+        assert later.seq == 6
+    eng.dispose()

@@ -11,7 +11,8 @@ CPU = EngineDescriptor(engine_id="builtin_cpu", kind="builtin", stage="cpu")
 
 def _tj(key: str, prio: int, job_created: str, unit: str, created: str = "t") -> tuple[Any, Any]:
     task = Task(engine_id=key, priority=prio, unit_key=unit, created_at=created)
-    return task, Job(created_at=job_created)
+    seq = int(job_created.replace("-", ""))  # job FIFO is by seq since M6 (ADR 0008 §3)
+    return task, Job(created_at=job_created, priority=0, seq=seq)
 
 
 def _key(t: Task, _j: Job) -> str:

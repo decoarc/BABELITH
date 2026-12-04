@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from dataclasses import asdict
 from typing import Any
 
 import typer
 from sqlalchemy.orm import Session
 
+from babelith.application.courses import create_course_jobs
 from babelith.application.issues import accept_issue, list_issues
 from babelith.application.jobs import (
     JobRequest,
@@ -20,8 +22,16 @@ from babelith.application.jobs import (
     pause_job,
     resume_job,
     retry_job,
+    set_job_priority,
 )
-from babelith.cli.common import AppContext, fail, open_context, workspace_option
+from babelith.cli.common import (
+    EXIT_FAILED,
+    EXIT_INVALID,
+    AppContext,
+    fail,
+    open_context,
+    workspace_option,
+)
 from babelith.domain.errors import BabelithError
 from babelith.domain.states import JobMode
 from babelith.engines.registry import load_registry
@@ -41,7 +51,10 @@ def _echo_json(data: Any) -> None:
 @jobs_app.command("create")
 def create(
     ctx: typer.Context,
-    media: str = typer.Option(..., "--media", help="ID da mídia importada."),
+    media: str | None = typer.Option(None, "--media", help="ID da mídia importada."),
+    course: str | None = typer.Option(
+        None, "--course", help="ID do curso: cria um job por aula, na ordem das aulas."
+    ),
     target: str = typer.Option(..., "--target", help="Idioma de destino (BCP-47, ex.: pt-BR)."),
     source: str = typer.Option("auto", "--source", help="Idioma de origem ou auto."),
     mode: JobMode = typer.Option(JobMode.subtitles, "--mode", help="subtitles, audio ou full."),
@@ -58,15 +71,30 @@ def create(
         "--no-adaptation",
         help="Dublagem sem adaptação de fala pelo LLM (mais falas fora da janela).",
     ),
+    priority: int = typer.Option(0, "--priority", help="Prioridade (-100..100, maior primeiro)."),
     json_output: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Cria um job (idempotente com --idempotency-key)."""
+    """Cria um job (idempotente com --idempotency-key) ou os jobs de um curso (--course)."""
+    if (media is None) == (course is None):
+        typer.echo("erro: informe --media ou --course (um dos dois).", err=True)
+        raise typer.Exit(EXIT_INVALID)
+    if course is not None:
+        if idempotency_key is not None:
+            typer.echo("erro: --idempotency-key não vale com --course (a chave é derivada).",
+                       err=True)  # fmt: skip
+            raise typer.Exit(EXIT_INVALID)
+        template = JobRequest("", source, target, mode, profile, None, glossary, voice_id=voice,
+                              adaptation_enabled=not no_adaptation, priority=priority)  # fmt: skip
+        _create_course(ctx, course, template, json_output)
+        return
+    assert media is not None
     app_ctx = _ctx(ctx)
     try:
         registry = load_registry(app_ctx.engines_path)
         with app_ctx.session() as s:
             req = JobRequest(media, source, target, mode, profile, idempotency_key, glossary,
-                             voice_id=voice, adaptation_enabled=not no_adaptation)  # fmt: skip
+                             voice_id=voice, adaptation_enabled=not no_adaptation,
+                             priority=priority)  # fmt: skip
             job, created = create_job(
                 s, req, app_ctx.profiles_dir, registry, app_ctx.settings,
                 models_root=app_ctx.ws.models_dir, voices_dir=app_ctx.ws.voices_dir,
@@ -80,6 +108,36 @@ def create(
         typer.echo(f"{'criado' if created else 'existente'}: {out['id']} ({out['state']})")
 
 
+_STATUS_PT = {"created": "criado", "existing": "existente", "failed": "falhou"}
+
+
+def _create_course(
+    ctx: typer.Context, course_id: str, template: JobRequest, json_output: bool
+) -> None:
+    app_ctx = _ctx(ctx)
+    try:
+        registry = load_registry(app_ctx.engines_path)
+        with app_ctx.session() as s:
+            items = create_course_jobs(
+                s, course_id, template, app_ctx.profiles_dir, registry, app_ctx.settings,
+                models_root=app_ctx.ws.models_dir, voices_dir=app_ctx.ws.voices_dir,
+                commit=s.commit,
+            )  # fmt: skip
+    except BabelithError as e:
+        fail(e)
+    if json_output:
+        _echo_json({"course_id": course_id, "items": [asdict(i) for i in items]})
+    else:
+        for i in items:
+            code = f" [{i.error_code}]" if i.error_code else ""
+            typer.echo(f"{_STATUS_PT[i.status]}: {i.job_id or '-'} {i.path}{code}")
+        counts = {k: sum(i.status == k for i in items) for k in _STATUS_PT}
+        typer.echo(f"criados={counts['created']} existentes={counts['existing']} "
+                   f"falhas={counts['failed']}")  # fmt: skip
+    if any(i.status == "failed" for i in items):
+        raise typer.Exit(EXIT_FAILED)
+
+
 @jobs_app.command("list")
 def list_command(ctx: typer.Context, json_output: bool = typer.Option(False, "--json")) -> None:
     """Lista os jobs."""
@@ -89,7 +147,10 @@ def list_command(ctx: typer.Context, json_output: bool = typer.Option(False, "--
         _echo_json(rows)
         return
     for r in rows:
-        typer.echo(f"{r['id']}  {r['state']:24} {r['mode']:9} {r['target_locale']}  {r['profile']}")
+        typer.echo(
+            f"{r['id']}  {r['state']:24} {r['mode']:9} {r['target_locale']}  "
+            f"p={r['priority']:<4} {r['profile']}"
+        )
 
 
 @jobs_app.command("status")
@@ -129,6 +190,25 @@ def _action(ctx: typer.Context, fn: Callable[[Session, str], Job], job_id: str) 
     except BabelithError as e:
         fail(e)
     typer.echo(f"{job_id}: {state}")
+
+
+@jobs_app.command("priority", context_settings={"ignore_unknown_options": True})
+def priority_command(
+    ctx: typer.Context,
+    job_id: str,
+    priority: int = typer.Argument(..., help="-100..100; maior roda primeiro."),
+    json_output: bool = typer.Option(False, "--json"),
+) -> None:
+    """Muda a prioridade de um job (vale na próxima escolha de engine)."""
+    try:
+        with _ctx(ctx).session() as s:
+            value = set_job_priority(s, job_id, priority).priority
+    except BabelithError as e:
+        fail(e)
+    if json_output:
+        _echo_json({"id": job_id, "priority": value})
+    else:
+        typer.echo(f"prioridade de {job_id}: {value}")
 
 
 @jobs_app.command("pause")

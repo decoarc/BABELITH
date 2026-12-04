@@ -7,6 +7,7 @@ caller commits. Inference happens outside, in ``claim.work_dir``.
 from __future__ import annotations
 
 import json
+import math
 import random
 import shutil
 from collections.abc import Iterable
@@ -36,12 +37,14 @@ from babelith.infrastructure.db.models import (
     TaskOutput,
 )
 from babelith.infrastructure.workspace import Workspace, safe_join
+from babelith.util.faults import crash_point
 
 MAX_INTERRUPTIONS = 5
 BACKOFF_S = (5.0, 15.0)
 _TERMINAL_JOB = {
     JobState.completed, JobState.completed_with_warnings, JobState.cancelled, JobState.failed,
 }  # fmt: skip
+_FINISHED_JOB = {JobState.completed, JobState.completed_with_warnings}
 _OPEN_TASK = {TaskState.pending, TaskState.ready, TaskState.running, TaskState.retry_wait}
 _TERMINAL_TASK = {TaskState.succeeded, TaskState.failed, TaskState.cancelled}
 
@@ -59,6 +62,8 @@ class RecoveryReport:
     killed_runtimes: int
     interrupted_tasks: int
     corrupt_artifacts: int
+    sampled_artifacts: int = 0  # of finished jobs (ADR 0008 §6)
+    corrupt_finished: int = 0
 
 
 Output = tuple[str, Path, str, str]  # (role, file, artifact type, ext)
@@ -245,6 +250,8 @@ def commit_task(
 ) -> bool:
     """Promote outputs, then commit only if this attempt still owns the task (§8.2 step 5)."""
     arts = [(role, promote(session, ws, path, typ, ext)) for role, path, typ, ext in outputs]
+    stage = getattr(session.get(Task, claim.task_id), "stage", None)
+    crash_point("commit.after_promote", stage)  # files renamed, nothing committed (§8.2)
     owned = _still_owned(session, claim)
     if owned is None:
         _abandon(session, claim)
@@ -261,6 +268,7 @@ def commit_task(
     after_success(session, ws, task)
     update_job_completion(session, job.id)
     _rm(claim.work_dir)
+    crash_point("commit.before_db_commit", stage)
     session.flush()
     return True
 
@@ -440,7 +448,15 @@ def reset_tasks(session: Session, tasks: Iterable[Task]) -> None:
     session.flush()
 
 
-def recover(session: Session, ws: Workspace, worker_session_id: str) -> RecoveryReport:
+def recover(
+    session: Session,
+    ws: Workspace,
+    worker_session_id: str,
+    *,
+    sample: float = 0.0,
+    max_bytes: int = 0,
+    rng: random.Random | None = None,
+) -> RecoveryReport:
     killed = kill_orphans(ws)
     interrupted = 0
     stale = session.scalars(
@@ -464,12 +480,64 @@ def recover(session: Session, ws: Workspace, worker_session_id: str) -> Recovery
             if not bad:
                 continue
             corrupt += len(bad)
-            _invalidate(session, [task])
-            _set_task(task, TaskState.ready)
-            task.available_at = utcnow_iso()
-            _invalidate(session, _descendants(session, task.id))
-            emit_event(session, job.id, "artifact_corrupt",
-                       {"stage": task.stage, "outputs": len(bad)}, task.id)  # fmt: skip
+            requeue_corrupt(session, task, len(bad), finished=False)
         update_job_completion(session, job.id)
+    sampled, corrupt_finished = _sample_finished(session, ws, sample, max_bytes,
+                                                 rng or random.Random())  # fmt: skip
     session.flush()
-    return RecoveryReport(killed, interrupted, corrupt)
+    return RecoveryReport(killed, interrupted, corrupt, sampled, corrupt_finished)
+
+
+def requeue_corrupt(session: Session, task: Task, n_outputs: int, *, finished: bool) -> None:
+    """A succeeded task lost an output: redo it and invalidate its descendants. A finished job
+    goes back to ``queued`` (exports already written are never touched)."""
+    _invalidate(session, [task])
+    _set_task(task, TaskState.ready)
+    task.available_at = utcnow_iso()
+    _invalidate(session, _descendants(session, task.id))
+    job = session.get(Job, task.job_id)
+    if finished and job is not None:
+        job.state = JobState.queued
+        job.desired_state = DesiredState.active
+        job.updated_at = utcnow_iso()
+    emit_event(session, task.job_id, "artifact_corrupt",
+               {"stage": task.stage, "outputs": n_outputs, "finished": finished},
+               task.id)  # fmt: skip
+    update_job_completion(session, task.job_id)
+
+
+def _sample_finished(
+    session: Session, ws: Workspace, sample: float, max_bytes: int, rng: random.Random
+) -> tuple[int, int]:
+    """Hash a random sample of the artifacts of completed jobs, within ``max_bytes``. Cancelled
+    and failed jobs are left alone: requeueing would revive a job the user stopped."""
+    if sample <= 0 or max_bytes <= 0:
+        return 0, 0
+    rows = session.execute(
+        select(Artifact.id, Task.id)
+        .join(TaskOutput, TaskOutput.artifact_id == Artifact.id)
+        .join(Task, Task.id == TaskOutput.task_id)
+        .join(Job, Job.id == Task.job_id)
+        .where(Job.state.in_(list(_FINISHED_JOB)), Task.state == TaskState.succeeded)
+        .order_by(Artifact.id, Task.id)
+    ).all()
+    owners: dict[str, list[str]] = {}
+    for art_id, task_id in rows:
+        owners.setdefault(art_id, []).append(task_id)
+    ids = sorted(owners)
+    chosen = rng.sample(ids, math.ceil(sample * len(ids)))
+    used = checked = corrupt = 0
+    for art_id in chosen:
+        art = session.get(Artifact, art_id)
+        if art is None or used + art.size > max_bytes:
+            break
+        used += art.size
+        checked += 1
+        if verify(session, ws, art):
+            continue
+        for task_id in owners[art_id]:
+            task = session.get(Task, task_id)
+            if task is not None and task.state == TaskState.succeeded:
+                corrupt += 1
+                requeue_corrupt(session, task, 1, finished=True)
+    return checked, corrupt

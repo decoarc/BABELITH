@@ -318,3 +318,82 @@ def test_ready_sees_tasks_unblocked_in_the_same_call(tmp_path: Path, audio_1min:
         assert nxt.state == TaskState.pending
     ready = {t.id for t, _ in w._ready()}  # pyright: ignore[reportPrivateUsage]
     assert nxt.id in ready
+
+
+def _fill(path: Path, mb: float) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"\0" * int(mb * 1024 * 1024))
+
+
+def test_workspace_usage_counts_only_quota_dirs(tmp_path: Path) -> None:
+    from babelith.infrastructure.workspace import Workspace, workspace_usage_bytes
+
+    ws = Workspace.open(tmp_path / "ws 明")
+    base = workspace_usage_bytes(ws)
+    for d in ("artifacts", "cache", "tmp", "jobs"):
+        (ws.root / d / "x" / "f.bin").parent.mkdir(parents=True, exist_ok=True)
+        (ws.root / d / "x" / "f.bin").write_bytes(b"1" * 1000)
+    for d in ("exports", "voices", "models", "logs"):
+        (ws.root / d / "f.bin").parent.mkdir(parents=True, exist_ok=True)
+        (ws.root / d / "f.bin").write_bytes(b"1" * 5000)
+    assert workspace_usage_bytes(ws) - base == 4000
+
+
+def test_quota_exceeded_suspends_without_failing_jobs(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    ids = import_and_create(ctx, audio_1min, n_jobs=2)
+    ctx.settings.execution.workspace_quota_mb = 1
+    _fill(ctx.ws.cache_dir / "big.bin", 2)
+    s = Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert s.suspended_reason == "quota" and s.suspended_disk_full is False
+    assert [job_state(ctx, j) for j in ids] == ["queued", "queued"]
+    with ctx.session() as sess:
+        assert sess.scalars(select(TaskAttempt)).first() is None
+
+
+def test_quota_high_water_warns_and_runs(tmp_path: Path, audio_1min: Path) -> None:
+    from babelith.infrastructure.workspace import workspace_usage_bytes
+
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, audio_1min)
+    used_mb = workspace_usage_bytes(ctx.ws) / 1024 / 1024
+    ctx.settings.execution.workspace_quota_mb = int(used_mb + 200)
+    _fill(ctx.ws.cache_dir / "big.bin", 185)  # above 90 %, below 100 %, with room to run
+    s = Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert s.suspended_reason is None and job_state(ctx, job_id) == "completed"
+    assert len(events(ctx, "quota_high")) >= 1
+
+
+def test_raising_the_quota_resumes(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path)
+    (job_id,) = import_and_create(ctx, audio_1min)
+    ctx.settings.execution.workspace_quota_mb = 1
+    _fill(ctx.ws.cache_dir / "big.bin", 2)
+    assert Worker(ctx, poll_s=0.1).run(until_idle=True).suspended_reason == "quota"
+    ctx.settings.execution.workspace_quota_mb = 10_000
+    s = Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert s.suspended_reason is None and job_state(ctx, job_id) == "completed"
+
+
+def test_changed_source_is_refused_even_on_a_cache_hit(tmp_path: Path, audio_1min: Path) -> None:
+    """Spec §8.3: never reuse cache when the original changed (the extract_audio cache hit
+    used to skip the source check)."""
+    from babelith.domain.states import JobMode
+
+    ctx = make_ctx(tmp_path)
+    media_copy = tmp_path / "aula cópia.mkv"
+    shutil.copy(audio_1min, media_copy)
+    (first,) = import_and_create(ctx, media_copy)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, first) == "completed"
+    with media_copy.open("ab") as f:
+        f.write(b"\0")
+    reg = load_registry(ctx.engines_path)
+    with ctx.session() as s:
+        media_id = s.get(Job, first).media_id  # type: ignore[union-attr]
+        req = JobRequest(media_id, "en", "en", JobMode.subtitles, "fake", None)
+        second = create_job(s, req, ctx.profiles_dir, reg, ctx.settings)[0].id
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    assert job_state(ctx, second) == "failed"
+    with ctx.session() as s:
+        assert "mudou" in (s.get(Job, second).last_error or "")  # type: ignore[union-attr]

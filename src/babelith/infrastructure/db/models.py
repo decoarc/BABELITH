@@ -11,8 +11,11 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
+    event,
+    func,
+    select,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column
 
 NAMING = {
     "ix": "ix_%(table_name)s_%(column_0_N_name)s",
@@ -70,6 +73,8 @@ class Job(Base):
     desired_state: Mapped[str] = mapped_column(String)
     idempotency_key: Mapped[str | None] = mapped_column(String, unique=True)
     request_hash: Mapped[str] = mapped_column(String)
+    priority: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    seq: Mapped[int] = mapped_column(Integer, unique=True)  # queue order; set in before_flush
     progress_done: Mapped[int] = mapped_column(Integer)
     progress_total: Mapped[int] = mapped_column(Integer)
     last_error_code: Mapped[str | None] = mapped_column(String)
@@ -226,3 +231,16 @@ class FitBudget(Base):
     round: Mapped[int] = mapped_column(Integer)
     budget_ms: Mapped[int] = mapped_column(Integer)
     created_at: Mapped[str] = mapped_column(String)
+
+
+@event.listens_for(Session, "before_flush")
+def _assign_job_seq(session: Session, _ctx: object, _instances: object) -> None:
+    """Number new jobs in insertion order (ADR 0008): ``created_at`` only has millisecond
+    precision, so a course created in one go needs this to keep its lesson order."""
+    new = [o for o in session.new if isinstance(o, Job) and getattr(o, "seq", None) is None]
+    if not new:
+        return
+    with session.no_autoflush:
+        top = session.scalar(select(func.coalesce(func.max(Job.seq), 0))) or 0
+    for i, job in enumerate(new, start=1):
+        job.seq = top + i

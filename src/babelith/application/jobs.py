@@ -36,6 +36,19 @@ NO_GLOSSARY = "none"
 _TERMINAL_TASK = {TaskState.succeeded, TaskState.failed, TaskState.cancelled}
 
 
+PRIORITY_MIN = -100
+PRIORITY_MAX = 100
+
+
+def _check_priority(priority: int) -> int:
+    if not PRIORITY_MIN <= priority <= PRIORITY_MAX:
+        raise BabelithError(
+            ErrorCode.INVALID_INPUT,
+            f"prioridade fora da faixa {PRIORITY_MIN}..{PRIORITY_MAX}: {priority}",
+        )
+    return priority
+
+
 class JobConflict(BabelithError):
     def __init__(self, message: str) -> None:
         super().__init__(ErrorCode.INVALID_INPUT, message, {"exit": EXIT_CONFLICT})
@@ -52,6 +65,7 @@ class JobRequest:
     glossary_id: str | None = None  # None: the profile's; "none": no glossary
     voice_id: str | None = None  # dub modes; None: the profile's params.tts.voice
     adaptation_enabled: bool = True  # False only with explicit user consent (spec §5.5.1)
+    priority: int = 0  # ADR 0008 §3: higher runs first
 
 
 def _normalized(req: JobRequest) -> JobRequest:
@@ -65,7 +79,18 @@ def _normalized(req: JobRequest) -> JobRequest:
         glossary_id=req.glossary_id,
         voice_id=req.voice_id,
         adaptation_enabled=req.adaptation_enabled,
+        priority=_check_priority(req.priority),
     )
+
+
+def normalized_request(req: JobRequest) -> JobRequest:
+    """Validated, normalized copy (locales, mode, priority); raises on invalid input."""
+    return _normalized(req)
+
+
+def request_hash(req: JobRequest) -> str:
+    """Hash that decides idempotency conflicts (the key itself excluded)."""
+    return _request_hash(_normalized(req))
 
 
 def _request_hash(req: JobRequest) -> str:
@@ -77,6 +102,8 @@ def _request_hash(req: JobRequest) -> str:
         data.pop("voice_id")
     if data["adaptation_enabled"]:
         data.pop("adaptation_enabled")
+    if data["priority"] == 0:  # ... and of pre-M6 jobs
+        data.pop("priority")
     data["mode"] = str(req.mode)
     return sha256_hex(canonical_json(data))
 
@@ -225,7 +252,8 @@ def create_job(
         profile_name=profile.name, profile_snapshot_json=json.dumps(snapshot, ensure_ascii=False),
         config_hash=config_hash(snapshot), revision=1, parent_job_id=None,
         state=JobState.queued, desired_state=DesiredState.active,
-        idempotency_key=req.idempotency_key, request_hash=rhash, progress_done=0,
+        idempotency_key=req.idempotency_key, request_hash=rhash, priority=req.priority,
+        progress_done=0,
         progress_total=0, last_error_code=None, last_error=None, created_at=now, updated_at=now,
     )  # fmt: skip
     session.add(job)
@@ -244,6 +272,17 @@ def job_tasks(session: Session, job_id: str) -> list[Task]:
 
 def _touch(job: Job) -> None:
     job.updated_at = utcnow_iso()
+
+
+def set_job_priority(session: Session, job_id: str, priority: int) -> Job:
+    """Takes effect at the next engine pick; a running batch is never interrupted."""
+    _check_priority(priority)
+    job = get_job(session, job_id)
+    job.priority = priority
+    _touch(job)
+    emit_event(session, job.id, "job_priority", {"priority": priority})
+    session.flush()
+    return job
 
 
 def pause_job(session: Session, job_id: str) -> Job:
@@ -400,9 +439,10 @@ def job_status(session: Session, job_id: str, ws: Workspace | None = None) -> di
 
 
 def list_jobs(session: Session) -> list[dict[str, Any]]:
-    jobs = session.scalars(select(Job).order_by(Job.created_at)).all()
+    jobs = session.scalars(select(Job).order_by(Job.seq)).all()
     return [
         {"id": j.id, "media_id": j.media_id, "state": j.state, "mode": j.mode,
-         "target_locale": j.target_locale, "profile": j.profile_name, "created_at": j.created_at}
+         "priority": j.priority, "target_locale": j.target_locale, "profile": j.profile_name,
+         "created_at": j.created_at}
         for j in jobs
     ]  # fmt: skip

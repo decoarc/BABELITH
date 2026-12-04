@@ -23,8 +23,15 @@ class ExecutionSettings(BaseModel):
     engine_heartbeat_seconds: float = Field(default=10, gt=0)
     engine_stall_timeout_seconds: float = Field(default=300, gt=0)
     stage_max_occupancy_minutes: float = Field(default=30, gt=0)
-    cpu_task_concurrency: int = Field(default=2, ge=1)
+    cpu_task_concurrency: int = Field(default=2, ge=1)  # reserved: the worker is sequential
     min_free_disk_mb: int = Field(default=2048, ge=0)
+    # ADR 0008 §4–6
+    workspace_quota_mb: int | None = Field(default=None, ge=1)
+    workspace_high_water: float = Field(default=0.9, gt=0, le=1)
+    recovery_verify_sample: float = Field(default=0.02, ge=0, le=1)
+    recovery_verify_max_mb: int = Field(default=2048, ge=0)
+    gc_safety_hours: float = Field(default=24, ge=0)
+    failed_tmp_retention_days: float = Field(default=7, ge=0)
 
 
 class Settings(BaseModel):

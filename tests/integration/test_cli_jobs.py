@@ -123,3 +123,92 @@ def test_jobs_accept_exit_codes(tmp_path: Path) -> None:
     assert json.loads(_run(ws, "jobs", "issues", job_id, "--json")[1]) == []
     (acc,) = json.loads(_run(ws, "jobs", "issues", job_id, "--all", "--json")[1])
     assert (acc["status"], acc["resolution"]) == ("accepted", "revisado à mão")
+
+
+def test_jobs_priority_command(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--profile",
+                     "fake", "--priority", "3", "--json")  # fmt: skip
+    assert code == 0, out
+    job_id = json.loads(out)["id"]
+    code, out = _run(ws, "jobs", "priority", job_id, "7", "--json")
+    assert code == 0, out
+    assert json.loads(out) == {"id": job_id, "priority": 7}
+    code, out = _run(ws, "jobs", "priority", job_id, "500")
+    assert code == 2, out
+    code, out = _run(ws, "jobs", "priority", "job_missing", "1")
+    assert code == 2, out
+    code, out = _run(ws, "jobs", "list", "--json")
+    assert json.loads(out)[0]["priority"] == 7
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "en", "--profile",
+                     "fake", "--priority", "101")  # fmt: skip
+    assert code == 2, out
+
+
+def test_jobs_priority_accepts_negative_values(tmp_path: Path) -> None:
+    ws, mid = _ws_with_media(tmp_path)
+    code, out = _run(ws, "jobs", "create", "--media", mid, "--target", "pt-BR", "--profile",
+                     "fake", "--priority", "-5", "--json")  # fmt: skip
+    assert code == 0, out
+    job_id = json.loads(out)["id"]
+    code, out = _run(ws, "jobs", "priority", job_id, "-20", "--json")
+    assert code == 0, out
+    assert json.loads(out)["priority"] == -20
+
+
+def _ws_with_course(tmp_path: Path, names: list[str]) -> tuple[Path, str]:
+    from babelith.domain.ids import new_id, utcnow_iso
+    from babelith.infrastructure.db.models import Course
+
+    ws = tmp_path / "ws 明"
+    ctx = open_context(ws)
+    with ctx.session() as s:
+        course = Course(id=new_id("crs"), title="c", source_root="C:/c", created_at=utcnow_iso())
+        s.add(course)
+        s.flush()
+        for i, n in enumerate(names):
+            m = make_media(s, sha=f"{i:064d}", path=f"C:/c/{n}")
+            m.course_id = course.id
+        cid = course.id
+    ctx.db.dispose()
+    return ws, cid
+
+
+def test_jobs_create_course(tmp_path: Path) -> None:
+    ws, cid = _ws_with_course(tmp_path, ["10 luz.mp4", "02 cores.mp4"])
+    base = ["jobs", "create", "--target", "pt-BR", "--profile", "fake"]
+    code, out = _run(ws, *base, "--course", cid, "--json")
+    assert code == 0, out
+    data = json.loads(out)
+    assert data["course_id"] == cid
+    assert [(i["path"], i["status"]) for i in data["items"]] == [
+        ("02 cores.mp4", "created"), ("10 luz.mp4", "created"),
+    ]  # fmt: skip
+    code, out = _run(ws, *base, "--course", cid)
+    assert code == 0 and out.count("existente:") == 2, out
+    code, out = _run(ws, *base, "--course", cid, "--media", "med_x")
+    assert code == 2, out
+    code, out = _run(ws, *base, "--course", cid, "--idempotency-key", "k")
+    assert code == 2, out
+    code, out = _run(ws, *base)
+    assert code == 2, out
+    code, out = _run(ws, *base, "--course", "crs_missing")
+    assert code == 2, out
+
+
+def test_jobs_create_course_with_a_failed_item_exits_4(tmp_path: Path) -> None:
+    ws, cid = _ws_with_course(tmp_path, ["01.mp4"])
+    code, out = _run(ws, "jobs", "create", "--course", cid, "--target", "pt-BR", "--profile",
+                     "fake", "--mode", "full", "--voice", "voz_inexistente", "--json")  # fmt: skip
+    assert code == 4, out
+    assert json.loads(out)["items"][0]["status"] == "failed"
+
+
+def test_worker_json_reports_the_suspended_reason(tmp_path: Path) -> None:
+    ws, _ = _ws_with_media(tmp_path)
+    (ws / "config.yaml").write_text(
+        "schema_version: 1\nexecution:\n  min_free_disk_mb: 0\n", encoding="utf-8"
+    )
+    code, out = _run(ws, "worker", "run", "--until-idle", "--json")
+    assert code == 0, out
+    assert json.loads(out)["suspended_reason"] is None
