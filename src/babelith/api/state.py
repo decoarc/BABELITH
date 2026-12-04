@@ -1,0 +1,47 @@
+"""Server-wide state shared by the routes."""
+
+from __future__ import annotations
+
+from collections.abc import Generator
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from sqlalchemy import Engine
+from sqlalchemy.orm import Session
+
+from babelith.api.readdb import make_read_engine
+from babelith.application.context import AppContext
+
+
+@dataclass
+class ApiState:
+    ctx: AppContext
+    read_db: Engine
+    port: int
+    web_dist: Path | None = None
+    write_tries: int = 5
+    write_sleep_s: float = 0.2
+
+    @contextmanager
+    def read(self) -> Generator[Session]:
+        s = Session(self.read_db, expire_on_commit=False)
+        try:
+            yield s
+        finally:
+            s.rollback()
+            s.close()
+
+    @contextmanager
+    def write(self) -> Generator[Session]:
+        with self.ctx.session() as s:
+            yield s
+
+    def close(self) -> None:
+        self.read_db.dispose()
+        self.ctx.db.dispose()
+
+
+def build_state(ctx: AppContext, *, port: int, web_dist: Path | None = None) -> ApiState:
+    return ApiState(ctx=ctx, read_db=make_read_engine(ctx.ws.db_path), port=port,
+                    web_dist=web_dist)  # fmt: skip

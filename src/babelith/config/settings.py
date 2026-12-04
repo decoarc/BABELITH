@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 from typing import Any, Literal
 
@@ -34,11 +35,23 @@ class ExecutionSettings(BaseModel):
     failed_tmp_retention_days: float = Field(default=7, ge=0)
 
 
+class UiSettings(BaseModel):
+    """Local UI (ADR 0009 §4, §5, §9)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    port: int = Field(default=8765, ge=1024, le=65535)
+    autostart_worker: bool = True
+    worker_stop_timeout_s: float = Field(default=120, gt=0)
+    import_roots: list[str] = Field(default_factory=lambda: [])
+
+
 class Settings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     schema_version: Literal[1] = 1
     execution: ExecutionSettings = Field(default_factory=ExecutionSettings)
+    ui: UiSettings = Field(default_factory=UiSettings)
 
 
 def load_settings(ws: Workspace) -> Settings:
@@ -47,6 +60,16 @@ def load_settings(ws: Workspace) -> Settings:
         return Settings()
     data: Any = yaml.safe_load(path.read_text("utf-8")) or {}
     return Settings.model_validate(data)
+
+
+def save_settings(ws: Workspace, settings: Settings) -> None:
+    """Write ``<ws>/config.yaml`` atomically (tmp file + ``os.replace``)."""
+    path = ws.root / "config.yaml"
+    tmp = path.with_name(path.name + ".tmp")
+    data = settings.model_dump(mode="json")
+    text = str(yaml.safe_dump(data, allow_unicode=True, sort_keys=False))  # pyright: ignore[reportUnknownMemberType]
+    tmp.write_text(text, "utf-8")
+    os.replace(tmp, path)
 
 
 class Profile(BaseModel):
