@@ -27,6 +27,7 @@ export function clock(ms: number | null | undefined): string {
 }
 
 export function duration(ms: number): string {
+  if (ms > 0 && ms < 60000) return "< 1 min";
   const min = Math.round(ms / 60000);
   if (min < 60) return `${min} min`;
   return `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")}`;

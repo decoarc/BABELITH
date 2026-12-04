@@ -5,10 +5,11 @@ import { ApiError, onSessionLost } from "./api/client";
 import { useLiveEvents } from "./api/events";
 import { Layout } from "./components/Layout";
 import { NoSession } from "./components/NoSession";
-import { t } from "./i18n/pt-BR";
+import { CourseDetail } from "./pages/CourseDetail";
 import { Dashboard } from "./pages/Dashboard";
 import { JobDetail } from "./pages/JobDetail";
-import { Placeholder } from "./pages/Placeholder";
+import { Library } from "./pages/Library";
+import { NewJob } from "./pages/NewJob";
 import { Queue } from "./pages/Queue";
 
 function makeClient(): QueryClient {
@@ -40,8 +41,9 @@ export function App() {
         <Routes>
           <Route element={<Layout />}>
             <Route index element={<Dashboard />} />
-            <Route path="biblioteca" element={<Placeholder title={t.nav.library} />} />
-            <Route path="novo" element={<Placeholder title={t.nav.newJob} />} />
+            <Route path="biblioteca" element={<Library />} />
+            <Route path="biblioteca/:courseId" element={<CourseDetail />} />
+            <Route path="novo" element={<NewJob />} />
             <Route path="fila" element={<Queue />} />
             <Route path="fila/:jobId" element={<JobDetail />} />
           </Route>
