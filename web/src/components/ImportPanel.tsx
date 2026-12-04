@@ -92,6 +92,14 @@ export function ImportPanel({ rootIndex, rel }: { rootIndex: number; rel: string
           )}
           {result && (
             <>
+              <p className="mb-1.5 font-semibold">
+                {t.library.importSummary(
+                  result.items.reduce<Record<string, number>>((acc, i) => {
+                    acc[i.status] = (acc[i.status] ?? 0) + 1;
+                    return acc;
+                  }, {}),
+                )}
+              </p>
               <ul className="max-h-72 overflow-y-auto text-sm">
                 {result.items.map((i) => {
                   const Icon = ICON[i.status as keyof typeof ICON] ?? CircleMinus;

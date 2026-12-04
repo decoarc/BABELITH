@@ -68,7 +68,6 @@ export function NewJob() {
   const profile = list.find((p) => p.name === profileName) ?? list[0];
   const dub = mode !== "subtitles";
   const voiceList = voices.data ?? [];
-  const chosenVoice = voice || voiceList[0]?.id || "";
   const n = Number(priority);
   const priorityOk = Number.isInteger(n) && n >= -100 && n <= 100;
   const modeOk = profile ? profile.modes.includes(mode) : false;
@@ -83,12 +82,12 @@ export function NewJob() {
         target_locale: "pt-BR",
         mode,
         profile: profile?.name,
-        voice_id: dub ? chosenVoice || null : null,
+        voice_id: dub ? voice || null : null,
         glossary_id: glossary || null,
         priority: n,
       }),
   });
-  const canCreate = !!target && !!profile && modeOk && priorityOk && (!dub || !!chosenVoice) && !create.isPending;
+  const canCreate = !!target && !!profile && modeOk && priorityOk && !create.isPending;
   const queueLink = courseId
     ? `/fila?course=${encodeURIComponent(courseId)}`
     : media.data?.course_id
@@ -172,18 +171,15 @@ export function NewJob() {
               </Field>
               {dub && (
                 <Field label={t.newJob.voice} htmlFor="nj-voice">
-                  {voiceList.length === 0 ? (
-                    <p className="pt-1.5 text-pencil">{t.newJob.noVoices}</p>
-                  ) : (
-                    <select id="nj-voice" className="field" value={chosenVoice} onChange={(e) => setVoice(e.target.value)}>
-                      {voiceList.map((v) => (
+                  <select id="nj-voice" className="field" value={voice} onChange={(e) => setVoice(e.target.value)}>
+                    <option value="">{t.newJob.voiceDefault}</option>
+                    {voiceList.map((v) => (
                         <option key={v.id} value={v.id}>
                           {v.label} · {v.locale}
                           {v.calibrated ? "" : ` (${t.newJob.uncalibrated})`}
                         </option>
-                      ))}
-                    </select>
-                  )}
+                    ))}
+                  </select>
                 </Field>
               )}
               <Field label={t.newJob.glossary} htmlFor="nj-glossary">

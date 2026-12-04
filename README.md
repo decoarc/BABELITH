@@ -4,7 +4,7 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 
 - Especificação: `docs/SPEC.md`
 - Estado atual: `docs/STATUS.md`
-- Plano em execução: `docs/superpowers/plans/2026-12-02-m4-dublagem.md`
+- Plano em execução: `docs/superpowers/plans/2026-12-04-m7a-ui-base.md`
 
 ## Instalação
 
@@ -62,6 +62,17 @@ No modo `full` o export gera um MKV com o vídeo copiado, o áudio original, a d
 
 A adaptação usa um LLM local (llama.cpp) e o TTS padrão é o OmniVoice. Os pesos do OmniVoice são CC-BY-NC: uso pessoal apenas. A voz do professor nunca é extraída; a referência é sempre uma gravação autorizada. Runbooks: `docs/runbooks/m4-dublagem.md` (adaptação e TTS) e `docs/runbooks/m5-export.md` (encaixe, mixagem e export).
 
+## Interface
+
+```bash
+pnpm --dir web install   # uma vez (Node + pnpm)
+pnpm --dir web build     # uma vez e após cada atualização
+uv run babelith ui       # abre o BABELITH no navegador
+uv run babelith ui --install-shortcut   # atalho na Área de Trabalho e no Menu Iniciar
+```
+
+A interface roda só em `127.0.0.1`, sem nada da internet. Ela tem Painel, Biblioteca (importar pastas autorizadas), Novo job e Fila (pausar, retomar, cancelar, tentar de novo, exportar). O worker sobe junto e para quando você fecha o console. Runbook: `docs/runbooks/m7-ui.md`.
+
 ## Desenvolvimento
 
 ```bash
@@ -69,4 +80,5 @@ uv run pytest -m "ffmpeg or not ffmpeg"
 uv run ruff check
 uv run ruff format --check
 uv run pyright
+pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 ```

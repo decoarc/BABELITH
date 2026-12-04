@@ -23,8 +23,8 @@ function WorkerBlock() {
   return (
     <div>
       <p className="text-lg font-semibold">
-        {w ? (t.worker.status[w.status] ?? w.status) : t.common.loading}
-        {w?.pid != null && <span className="figures ml-2 text-sm font-normal text-ink-2">{t.worker.pid(w.pid)}</span>}
+        <span>{w ? (t.worker.status[w.status] ?? w.status) : t.common.loading}</span>{" "}
+        {w?.pid != null && <span className="figures ml-1 text-sm font-normal text-ink-2">{t.worker.pid(w.pid)}</span>}
       </p>
       {reason && (
         <div role="status" className="mt-3 bg-pink px-3 py-3 text-pink-ink">

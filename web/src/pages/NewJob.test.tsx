@@ -64,3 +64,22 @@ describe("NewJob", () => {
     expect(post?.body).toMatchObject({ course_id: "c1", source_locale: "en", target_locale: "pt-BR", mode: "subtitles", profile: "balanced", voice_id: null });
   });
 });
+
+describe("NewJob voice", () => {
+  it("defaults to the profile's voice, so a dub job needs no installed voice", async () => {
+    const calls = fakeApi({
+      "GET /profiles": profiles,
+      "GET /voices": [],
+      "GET /glossaries": [],
+      "GET /courses/c1": { course_id: "c1", title: "Pintura 明", rows: [], problems: [], counts: {}, total_duration_ms: 0 },
+      "POST /jobs": { items: [] },
+    });
+    renderAt("/novo?course=c1", "/novo", <NewJob />);
+    await screen.findByText("Pintura 明");
+    fireEvent.click(screen.getByLabelText("Dublagem completa"));
+    expect(await screen.findByLabelText("Voz")).toHaveValue("");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Criar jobs" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Criar jobs" }));
+    await waitFor(() => expect(calls.find((c) => c.method === "POST")?.body).toMatchObject({ mode: "full", voice_id: null }));
+  });
+});

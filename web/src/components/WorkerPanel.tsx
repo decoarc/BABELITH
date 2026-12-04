@@ -40,7 +40,7 @@ export function WorkerPanel() {
           className={`size-4 shrink-0 ${status === "running" ? "text-carbon" : "text-canary-ink"} ${busy ? "animate-spin" : ""}`}
           strokeWidth={2.25}
         />
-        {t.worker.status[status] ?? t.worker.unknown}
+        <span>{t.worker.status[status] ?? t.worker.unknown}</span>
         {w?.pid != null && status !== "stopped" && (
           <span className="figures ml-auto text-xs font-normal text-canary-ink">{t.worker.pid(w.pid)}</span>
         )}

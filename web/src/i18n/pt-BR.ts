@@ -191,6 +191,14 @@ export const t = {
     previewMore: (n: number) => `e mais ${n}`,
     doImport: "Importar",
     importing: "Importando…",
+    importSummary: (c: Record<string, number>) =>
+      [
+        c.imported ? (c.imported === 1 ? "1 importado" : `${c.imported} importados`) : null,
+        c.existing ? (c.existing === 1 ? "1 já existia" : `${c.existing} já existiam`) : null,
+        c.failed ? (c.failed === 1 ? "1 falhou" : `${c.failed} falharam`) : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
     importItem: { imported: "Importado", existing: "Já existia", failed: "Falhou" } as Record<string, string>,
     openCourse: "Abrir curso",
     selectRoot: "Escolha uma pasta autorizada para navegar.",
@@ -224,7 +232,7 @@ export const t = {
     missing: "Faltam engines neste perfil:",
     modeUnavailable: "Este perfil não oferece este modo com as engines instaladas.",
     voice: "Voz",
-    noVoices: "Nenhuma voz instalada.",
+    voiceDefault: "Padrão do perfil",
     uncalibrated: "não calibrada",
     glossary: "Glossário",
     glossaryDefault: "Padrão do perfil",
