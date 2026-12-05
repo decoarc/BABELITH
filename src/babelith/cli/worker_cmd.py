@@ -32,6 +32,7 @@ def run(
         "cache_hits": summary.cache_hits,
         "recovery": summary.recovery.__dict__,
         "suspended_reason": summary.suspended_reason,
+        "stopped_by_request": summary.stopped_by_request,
     }
     if json_output:
         typer.echo(json.dumps(data, ensure_ascii=False))
@@ -40,6 +41,8 @@ def run(
             f"concluídas={data['tasks_succeeded']} falhas={data['tasks_failed']} "
             f"cache={data['cache_hits']} recuperadas={summary.recovery.interrupted_tasks}"
         )
+        if summary.stopped_by_request:
+            typer.echo("worker parado a pedido.")
         if summary.suspended_reason == "quota":
             typer.echo("fila suspensa: quota do workspace excedida (rode babelith gc).")
         elif summary.suspended_reason == "disk":

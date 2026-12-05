@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import shutil
 import threading
@@ -76,6 +77,7 @@ class WorkerSummary:
     recovery: RecoveryReport
     suspended_disk_full: bool = False
     suspended_reason: Literal["disk", "quota"] | None = None
+    stopped_by_request: bool = False
 
 
 class _QuotaSuspended(Exception):
@@ -210,47 +212,93 @@ class Worker:
                            max_bytes=exe.recovery_verify_max_mb * 1024 * 1024,
                            rng=self.rng)  # fmt: skip
 
+    # ------------------------------------------------------------------ stop and state
+    def _stop_requested(self) -> bool:
+        return self.ctx.ws.stop_path.exists()
+
+    def _pause(self, seconds: float) -> None:
+        """Sleep in short steps so a stop request is honoured within about a second."""
+        deadline = time.monotonic() + seconds
+        while not self._stop_requested():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            self.sleep(min(left, 1.0))
+
+    def _write_state(self, suspended_reason: Literal["disk", "quota"] | None) -> None:
+        path = self.ctx.ws.worker_state_path
+        data = {"pid": os.getpid(), "session": self.session_id,
+                "suspended_reason": suspended_reason, "updated_at": to_iso(self.now())}  # fmt: skip
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(data), "utf-8")
+        os.replace(tmp, path)
+
     def run(self, until_idle: bool) -> WorkerSummary:
         suspended = False
+        stopped = False
         reason: Literal["disk", "quota"] | None = None
-        with WorkerLock(self.ctx.ws.lock_path, self.session_id):
-            report = self._db(self._recover)
-            log.info("worker iniciado", extra={"session": self.session_id,
-                                               "recovery": report.__dict__})  # fmt: skip
-            idle_sleep = self.poll_s
-            while True:
-                try:
-                    ready = self._db(self._ready)
-                    if self._yield_from is not None:
-                        others = [tj for tj in ready if self._key_of(*tj) != self._yield_from]
-                        ready = others or ready
-                        self._yield_from = None
-                    key = choose_batch(ready, self._key_of)
-                    if key is None:
-                        if until_idle and not self._db(self._has_pending_work):
+        current: Literal["disk", "quota"] | None = None
+        ws = self.ctx.ws
+        with WorkerLock(ws.lock_path, self.session_id):
+            ws.stop_path.unlink(missing_ok=True)  # a request older than this worker is void
+            self._write_state(None)
+            try:
+                report = self._db(self._recover)
+                log.info("worker iniciado", extra={"session": self.session_id,
+                                                   "recovery": report.__dict__})  # fmt: skip
+                idle_sleep = self.poll_s
+                while True:
+                    if self._stop_requested():
+                        stopped = True
+                        log.info("worker parado a pedido", extra={"session": self.session_id})
+                        break
+                    try:
+                        ready = self._db(self._ready)
+                        if self._yield_from is not None:
+                            others = [tj for tj in ready
+                                      if self._key_of(*tj) != self._yield_from]  # fmt: skip
+                            ready = others or ready
+                            self._yield_from = None
+                        key = choose_batch(ready, self._key_of)
+                        if key is None:
+                            if until_idle and not self._db(self._has_pending_work):
+                                break
+                            self._pause(idle_sleep)
+                            idle_sleep = min(idle_sleep * 2, 10.0)
+                            continue
+                        idle_sleep = self.poll_s
+                        self._run_engine_batch(key)
+                        if current is not None:
+                            current = None
+                            self._write_state(None)
+                    except _DiskSuspended:
+                        suspended, reason = True, "disk"
+                        log.warning("fila suspensa: espaço em disco abaixo do mínimo")
+                        if current != "disk":
+                            current = "disk"
+                            self._write_state("disk")
+                        if until_idle:
                             break
-                        self.sleep(idle_sleep)
-                        idle_sleep = min(idle_sleep * 2, 10.0)
-                        continue
-                    idle_sleep = self.poll_s
-                    self._run_engine_batch(key)
-                except _DiskSuspended:
-                    suspended, reason = True, "disk"
-                    log.warning("fila suspensa: espaço em disco abaixo do mínimo")
-                    if until_idle:
-                        break
-                    self.sleep(30.0)
-                except _QuotaSuspended:
-                    reason = "quota"
-                    log.warning("fila suspensa: quota do workspace excedida; rode babelith gc")
-                    if until_idle:
-                        break
-                    self.sleep(30.0)
-                except OperationalError as e:  # still locked after retries: keep the worker up
-                    log.warning("banco indisponível; aguardando", extra={"err": str(e)[:200]})
-                    self.sleep(max(self.poll_s, 1.0))
+                        self._pause(30.0)
+                    except _QuotaSuspended:
+                        reason = "quota"
+                        log.warning("fila suspensa: quota do workspace excedida; rode babelith gc")
+                        if current != "quota":
+                            current = "quota"
+                            self._write_state("quota")
+                        if until_idle:
+                            break
+                        self._pause(30.0)
+                    except OperationalError as e:  # still locked after retries: keep it up
+                        log.warning("banco indisponível; aguardando",
+                                    extra={"err": str(e)[:200]})  # fmt: skip
+                        self._pause(max(self.poll_s, 1.0))
+            finally:
+                ws.worker_state_path.unlink(missing_ok=True)
+                if stopped:
+                    ws.stop_path.unlink(missing_ok=True)
         return WorkerSummary(self._succeeded, self._failed, self._cache_hits, report, suspended,
-                             reason)  # fmt: skip
+                             reason, stopped_by_request=stopped)  # fmt: skip
 
     def _key_of(self, task: Task, job: Job) -> str:
         desc = self.registry.get(task.engine_id)
@@ -301,7 +349,7 @@ class Worker:
         try:
             while True:
                 ready = self._ready_for(key)
-                if not ready:
+                if not ready or self._stop_requested():  # stop only between tasks
                     break
                 if time.monotonic() >= deadline:
                     # yield only if another batch is waiting; otherwise keep the model loaded

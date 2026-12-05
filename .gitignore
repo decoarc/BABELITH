@@ -11,3 +11,9 @@ __pycache__/
 .ruff_cache/
 .superpowers/
 vids/
+web/node_modules/
+web/dist/
+web/test-results/
+web/playwright-report/
+.impeccable/review/
+web/*.tsbuildinfo

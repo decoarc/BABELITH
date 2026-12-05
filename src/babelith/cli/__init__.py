@@ -69,3 +69,6 @@ app.command("gc")(gc_command)
 from babelith.cli.courses_cmd import courses_app  # noqa: E402
 
 app.add_typer(courses_app, name="courses")
+from babelith.cli.ui_cmd import ui_command  # noqa: E402
+
+app.command("ui")(ui_command)

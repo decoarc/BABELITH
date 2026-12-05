@@ -34,6 +34,18 @@ def _read_holder(fd: int) -> dict[str, Any] | None:
     return data if isinstance(data, dict) else None  # pyright: ignore[reportUnknownVariableType]
 
 
+def read_lock_holder(path: Path) -> dict[str, Any] | None:
+    """Holder info of the worker lock, readable while another process holds byte 0."""
+    try:
+        fd = os.open(path, os.O_RDONLY)
+    except OSError:
+        return None
+    try:
+        return _read_holder(fd)
+    finally:
+        os.close(fd)
+
+
 class WorkerLock:
     def __init__(self, path: Path, worker_session_id: str) -> None:
         self.path = path
