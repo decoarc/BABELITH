@@ -64,6 +64,7 @@ def adapt_batch(
     raw = client.chat(
         build_adaptation_messages(items, version=version),
         temperature=float(params.get("temperature", 0.2)), seed=seed, json_mode=True,
+        extra={"chat_template_kwargs": {"enable_thinking": False}},
     )  # fmt: skip
     infer_s = time.perf_counter() - t0
     units: list[dict[str, str]] = []

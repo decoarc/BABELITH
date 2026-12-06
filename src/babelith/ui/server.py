@@ -143,6 +143,7 @@ def run_ui(
     port: int | None,
     web_dist: Path | None = None,
     wait_s: float = 60.0,
+    stop_event: threading.Event | None = None,
 ) -> int:
     """Run the server in the foreground until Ctrl+C or the console window closes. One server
     per workspace: ``<ws>/ui/server.lock`` is held for its whole life; a second launch waits for
@@ -166,12 +167,19 @@ def run_ui(
         _say(f"O BABELITH já está aberto: {url}")
         return 0
     try:
-        return _serve(ctx, open_browser_=open_browser_, port=port, dist=dist)
+        return _serve(ctx, open_browser_=open_browser_, port=port, dist=dist, stop_event=stop_event)
     finally:
         lock.__exit__(None, None, None)
 
 
-def _serve(ctx: AppContext, *, open_browser_: bool, port: int | None, dist: Path) -> int:
+def _serve(
+    ctx: AppContext,
+    *,
+    open_browser_: bool,
+    port: int | None,
+    dist: Path,
+    stop_event: threading.Event | None,
+) -> int:
     import uvicorn
 
     from babelith.api.app import create_app
@@ -189,6 +197,13 @@ def _serve(ctx: AppContext, *, open_browser_: bool, port: int | None, dist: Path
     rec = ServerRecord(os.getpid(), chosen, state.security.launch_key, utcnow_iso())
     server = uvicorn.Server(uvicorn.Config(create_app(state), host="127.0.0.1", port=chosen,
                                            log_level="warning", access_log=False))  # fmt: skip
+    if stop_event is not None:
+
+        def stop_when_window_closes() -> None:
+            stop_event.wait()
+            server.should_exit = True
+
+        threading.Thread(target=stop_when_window_closes, daemon=True, name="ui-window-stop").start()
 
     def when_ready() -> None:
         deadline = time.monotonic() + 30
@@ -213,6 +228,8 @@ def _serve(ctx: AppContext, *, open_browser_: bool, port: int | None, dist: Path
     try:
         server.run(sockets=[listener])
     finally:
+        if stop_event is not None:
+            stop_event.set()
         sup.close()
         mine = read_record(ws)
         if mine is not None and mine.pid == os.getpid():

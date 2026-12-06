@@ -1,4 +1,6 @@
+from dataclasses import replace
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -38,19 +40,25 @@ def test_build_args_maps_and_metadata(video_with_audio: Path, sine_wav_48k: Path
     assert "-c:v copy" in joined and "-map_chapters 0" in joined
     assert args[args.index("-itsoffset") + 1] == "0.250"
     assert "language=por" in args and "title=Dublado PT-BR" in args and "title=Original" in args
-    assert args[args.index("-disposition:a:1") + 1] == "default"
+    assert args[args.index("-disposition:a:0") + 1] == "default"
     assert args[args.index("-disposition:s:0") + 1] == "0"
     assert "-c:v" in args and args[args.index("-c:v") + 1] == "copy"
     aac = build_mux_args(MuxPlan(**{**plan.__dict__, "dub_codec": "aac"}), tmp_path / "o.mkv")
-    assert aac[aac.index("-c:a:1") + 1] == "aac" and aac[aac.index("-b:a:1") + 1] == "192k"
+    assert aac[aac.index("-c:a:0") + 1] == "aac" and aac[aac.index("-b:a:0") + 1] == "192k"
 
 
-def test_mux_end_to_end(video_with_audio: Path, sine_wav_48k: Path, tmp_path: Path) -> None:
-    plan = _plan(video_with_audio, sine_wav_48k, tmp_path)
+@pytest.mark.parametrize("codec", ["flac", "aac"])
+def test_mux_end_to_end(
+    video_with_audio: Path, sine_wav_48k: Path, tmp_path: Path, codec: Literal["flac", "aac"]
+) -> None:
+    plan = replace(_plan(video_with_audio, sine_wav_48k, tmp_path), dub_codec=codec)
     res = mux(plan, tmp_path / "saída 明.mkv")
     kinds = [(s["kind"], s["language"]) for s in res.streams]
-    assert kinds == [("video", None), ("audio", "eng"), ("audio", "por"), ("subtitle", "eng"),
+    assert kinds == [("video", None), ("audio", "por"), ("audio", "eng"), ("subtitle", "eng"),
                      ("subtitle", "por")]  # fmt: skip
+    audio = [s for s in res.streams if s["kind"] == "audio"]
+    assert [s["default"] for s in audio] == [True, False]
+    assert [s["codec"] for s in audio] == [codec, "aac"]
     assert res.video_hash == video_packet_hash(video_with_audio)
     assert abs(res.dub_duration_ms - res.original_duration_ms) <= 100
     assert not any(f.name.endswith(".partial.mkv") for f in tmp_path.iterdir())
@@ -76,7 +84,7 @@ def test_dub_aligned_with_delayed_audio(video_delayed_audio: Path, tmp_path: Pat
     plan = plan_mux(p, video_delayed_audio, audio.index, dub, [], "flac", offset, "en")
     res = mux(plan, tmp_path / "atrasado.mkv")
     out = probe(res.path)
-    orig, dubbed = [s for s in out.streams if s.codec_type == "audio"]
+    dubbed, orig = [s for s in out.streams if s.codec_type == "audio"]
     assert orig.start_time_ms is not None and dubbed.start_time_ms is not None
     assert abs(orig.start_time_ms - dubbed.start_time_ms) <= 20
 

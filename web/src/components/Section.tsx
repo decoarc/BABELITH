@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 
-/** A ruled region of the sheet: printed label on the rule, content below. No box. */
+/** A work area with a clear heading and room for dense data or controls. */
 export function Section({
   title,
   aside,
@@ -14,9 +14,9 @@ export function Section({
 }) {
   const id = `s-${title.replace(/\W+/g, "-").toLowerCase()}`;
   return (
-    <section aria-labelledby={id} className={`border-t border-rule-2 pt-3 ${className}`}>
-      <div className="mb-3 flex min-h-6 items-center justify-between gap-3">
-        <h2 id={id} className="form-label">
+    <section aria-labelledby={id} className={`rounded-2xl border border-rule bg-paper-2 p-5 ${className}`}>
+      <div className="mb-4 flex min-h-7 items-center justify-between gap-3">
+        <h2 id={id} className="text-sm font-semibold text-ink">
           {title}
         </h2>
         {aside}

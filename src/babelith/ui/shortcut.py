@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Literal
 
 from babelith.domain.errors import BabelithError, ErrorCode
 
@@ -26,7 +27,7 @@ foreach ($dir in $cfg.dirs) {
     $lnk.WindowStyle = 7
     $lnk.Description = 'BABELITH'
     $lnk.Save()
-    Move-Item -LiteralPath $tmp -Destination (Join-Path $dir 'BABELITH.lnk') -Force
+    Move-Item -LiteralPath $tmp -Destination (Join-Path $dir $cfg.name) -Force
 }
 """
 
@@ -43,18 +44,24 @@ def _default_dirs() -> list[Path]:
     return [Path(line.strip()) for line in text.splitlines() if line.strip()]
 
 
-def install_shortcut(repo_root: Path, dirs: list[Path] | None = None) -> list[Path]:
-    """``BABELITH.lnk`` (minimized console running ``uv run --project <repo> babelith ui``) in
-    each folder; by default the Desktop and the Start menu Programs folder."""
+def install_shortcut(
+    repo_root: Path,
+    dirs: list[Path] | None = None,
+    *,
+    command: Literal["ui", "desktop"] = "ui",
+) -> list[Path]:
+    """Install the browser or desktop shortcut on the Desktop and Start menu."""
     if sys.platform != "win32":
         raise BabelithError(ErrorCode.INVALID_INPUT, "atalhos só existem no Windows")
     uv = shutil.which("uv")
     if uv is None:
         raise BabelithError(ErrorCode.INVALID_INPUT, "uv não encontrado no PATH")
     targets = dirs if dirs is not None else _default_dirs()
-    arguments = f'run --project "{repo_root}" babelith ui'
+    name = "BABELITH Desktop.lnk" if command == "desktop" else "BABELITH.lnk"
+    no_sync = " --no-sync" if command == "desktop" else ""
+    arguments = f'run{no_sync} --project "{repo_root}" babelith {command}'
     cfg = {"target": uv, "arguments": arguments, "workdir": str(repo_root),
-           "dirs": [str(d) for d in targets]}  # fmt: skip
+           "dirs": [str(d) for d in targets], "name": name}  # fmt: skip
     with tempfile.TemporaryDirectory() as tmp:
         script, data = Path(tmp) / "atalho.ps1", Path(tmp) / "atalho.json"
         script.write_text(_PS, "utf-8-sig")  # BOM: Windows PowerShell reads it as UTF-8
@@ -64,4 +71,4 @@ def install_shortcut(repo_root: Path, dirs: list[Path] | None = None) -> list[Pa
     if r.returncode != 0:
         raise BabelithError(ErrorCode.INVALID_INPUT, "não foi possível criar o atalho",
                             {"stderr": r.stderr.decode("utf-8", "replace")[-500:]})  # fmt: skip
-    return [d / "BABELITH.lnk" for d in targets]
+    return [d / name for d in targets]

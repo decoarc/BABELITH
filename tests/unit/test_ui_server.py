@@ -111,6 +111,9 @@ def test_install_shortcut_writes_lnk(tmp_path: Path) -> None:
     made = install_shortcut(REPO, dirs=dirs)
     assert made == [d / "BABELITH.lnk" for d in dirs]
     assert all(p.is_file() and p.stat().st_size > 0 for p in made)
+    desktop = install_shortcut(REPO, dirs=dirs, command="desktop")
+    assert desktop == [d / "BABELITH Desktop.lnk" for d in dirs]
+    assert all(p.is_file() and p.stat().st_size > 0 for p in desktop)
 
 
 def test_openapi_file_is_current() -> None:

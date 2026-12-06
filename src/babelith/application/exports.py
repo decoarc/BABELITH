@@ -157,6 +157,15 @@ def _export_dir(session: Session, ws: Workspace, job: Job, target: str) -> tuple
     return directory, stem
 
 
+def existing_export_files(session: Session, ws: Workspace, job_id: str) -> tuple[Path, list[Path]]:
+    """Return files already exported for this job, including exports from earlier sessions."""
+    job = get_job(session, job_id)
+    directory, _ = _export_dir(session, ws, job, job.target_locale)
+    if not directory.is_dir():
+        return directory, []
+    return directory, sorted(p for p in directory.iterdir() if p.is_file() and not p.is_symlink())
+
+
 def export_job_result(
     session: Session, ws: Workspace, job_id: str, fmt: str = "all"
 ) -> ExportResult:

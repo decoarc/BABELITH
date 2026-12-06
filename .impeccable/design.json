@@ -1,0 +1,266 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-05T17:34:57.917Z",
+  "title": "Design System: BABELITH",
+  "extensions": {
+    "colorMeta": {
+      "paper": {
+        "role": "neutral",
+        "displayName": "Grafite de trabalho"
+      },
+      "paper-2": {
+        "role": "neutral",
+        "displayName": "Painel azul grafite"
+      },
+      "canary": {
+        "role": "primary",
+        "displayName": "Cartaz âmbar"
+      },
+    "canary-2": {
+      "role": "primary",
+      "displayName": "Destaque âmbar claro"
+    },
+      "canary-ink": {
+        "role": "neutral",
+        "displayName": "Tinta escura no cartaz"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Marfim"
+      },
+      "ink-2": {
+        "role": "neutral",
+        "displayName": "Texto secundário azulado"
+      },
+      "ink-3": {
+        "role": "neutral",
+        "displayName": "Texto discreto azulado"
+      },
+      "rule": {
+        "role": "neutral",
+        "displayName": "Régua azul"
+      },
+      "rule-2": {
+        "role": "neutral",
+        "displayName": "Régua reforçada"
+      },
+      "carbon": {
+        "role": "primary",
+        "displayName": "Âmbar de ação"
+      },
+      "carbon-2": {
+        "role": "primary",
+        "displayName": "Âmbar de ação em hover"
+      },
+      "carbon-wash": {
+        "role": "primary",
+        "displayName": "Lavagem de interação"
+      },
+      "pencil": {
+        "role": "secondary",
+        "displayName": "Coral de falha"
+      },
+      "pencil-wash": {
+        "role": "secondary",
+        "displayName": "Lavagem de falha"
+      },
+      "pink": {
+        "role": "secondary",
+        "displayName": "Fundo de revisão"
+      },
+      "pink-ink": {
+        "role": "secondary",
+        "displayName": "Texto de revisão"
+      },
+      "ok": {
+        "role": "secondary",
+        "displayName": "Verde de execução"
+      },
+      "warn": {
+        "role": "secondary",
+        "displayName": "Aviso quente"
+      }
+    },
+    "typographyMeta": {
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Título de página e convite principal."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Chamada de área e valor de destaque."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Texto corrente."
+      },
+      "compact": {
+        "displayName": "Compact",
+        "purpose": "Controles e linhas densas."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Rótulo de campo, coluna e worker em caixa alta."
+      }
+    },
+    "motion": [
+      {
+        "name": "ease-out-expo",
+        "value": "cubic-bezier(0.16, 1, 0.3, 1)",
+        "purpose": "Transições de cor dos botões e largura da barra de progresso."
+      },
+      {
+        "name": "button-color",
+        "value": "150ms",
+        "purpose": "Hover de botões e navegação."
+      },
+      {
+        "name": "progress-width",
+        "value": "200ms",
+        "purpose": "Atualização de preenchimento da barra."
+      },
+      {
+        "name": "progress-sweep",
+        "value": "1.6s ease-in-out infinite",
+        "purpose": "Faixa animada quando o total de tarefas é desconhecido; redução de movimento global a desativa."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "rail-expanded",
+        "value": "900px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      },
+      {
+        "name": "2xl",
+        "value": "1536px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Botão primário",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Ação principal de criação ou escolha de vídeo.",
+      "html": "<button class=\"ds-btn-primary\" type=\"button\">Criar trabalho</button>",
+      "css": ".ds-btn-primary{display:inline-flex;align-items:center;justify-content:center;height:2.375rem;padding:0 .875rem;border:1px solid transparent;border-radius:8px;background:var(--color-carbon);color:var(--color-canary-ink);font:600 .8125rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;transition:background-color 150ms cubic-bezier(.16,1,.3,1)}.ds-btn-primary:hover{background:var(--color-carbon-2)}.ds-btn-primary:focus-visible{outline:2px solid var(--color-carbon);outline-offset:2px}.ds-btn-primary:disabled{opacity:.55;cursor:not-allowed}"
+    },
+    {
+      "name": "Botão secundário",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Ação de rotina sobre fundo escuro.",
+      "html": "<button class=\"ds-btn-secondary\" type=\"button\">Verificar de novo</button>",
+      "css": ".ds-btn-secondary{display:inline-flex;align-items:center;justify-content:center;height:2.375rem;padding:0 .875rem;border:1px solid var(--color-rule-2);border-radius:8px;background:transparent;color:var(--color-ink);font:600 .8125rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;transition:background-color 150ms cubic-bezier(.16,1,.3,1),border-color 150ms cubic-bezier(.16,1,.3,1)}.ds-btn-secondary:hover{background:var(--color-paper-2);border-color:var(--color-ink-3)}.ds-btn-secondary:focus-visible{outline:2px solid var(--color-carbon);outline-offset:2px}"
+    },
+    {
+      "name": "Botão destrutivo",
+      "kind": "button",
+      "refersTo": "button-danger",
+      "description": "Controle de parada ou confirmação explícita de cancelamento.",
+      "html": "<button class=\"ds-btn-danger\" type=\"button\">Parar processamento</button>",
+      "css": ".ds-btn-danger{display:inline-flex;align-items:center;justify-content:center;height:2.375rem;padding:0 .875rem;border:1px solid var(--color-rule-2);border-radius:8px;background:transparent;color:var(--color-pencil);font:600 .8125rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;transition:background-color 150ms cubic-bezier(.16,1,.3,1),color 150ms cubic-bezier(.16,1,.3,1)}.ds-btn-danger:hover,.ds-btn-danger:focus-visible{background:var(--color-pencil);border-color:var(--color-pencil);color:var(--color-canary-ink)}.ds-btn-danger:focus-visible{outline:2px solid var(--color-carbon);outline-offset:2px}"
+    },
+    {
+      "name": "Campo",
+      "kind": "input",
+      "refersTo": "field",
+      "description": "Entrada compacta para filtros, prioridade e opções de trabalho.",
+      "html": "<label class=\"ds-field-label\" for=\"ds-priority\">PRIORIDADE</label><input class=\"ds-field\" id=\"ds-priority\" type=\"number\" value=\"0\" min=\"-100\" max=\"100\">",
+      "css": ".ds-field-label{display:block;margin-bottom:4px;color:var(--color-ink-2);font:600 .6875rem/1rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;letter-spacing:.08em}.ds-field{height:2.375rem;width:6rem;padding:0 .625rem;border:1px solid var(--color-rule-2);border-radius:8px;background:var(--color-paper);color:var(--color-ink);font:400 .8125rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;font-variant-numeric:tabular-nums}.ds-field:hover{border-color:var(--color-ink-3)}.ds-field:focus-visible{border-color:var(--color-carbon);outline:2px solid var(--color-carbon);outline-offset:0}.ds-field[aria-invalid=true]{border-color:var(--color-pencil)}"
+    },
+    {
+      "name": "Navegação lateral",
+      "kind": "nav",
+      "description": "Destino ativo e destino em repouso no trilho escuro.",
+      "html": "<nav class=\"ds-nav\" aria-label=\"Navegação principal\"><a class=\"ds-nav-item ds-nav-item-active\" href=\"#painel\">Painel</a><a class=\"ds-nav-item\" href=\"#fila\">Fila</a></nav>",
+      "css": ".ds-nav{display:grid;gap:4px;width:12rem;padding:8px;background:#101923}.ds-nav-item{display:flex;align-items:center;height:2.5rem;padding:0 .75rem;border-radius:8px;color:var(--color-ink-2);font:600 .9375rem/1.4rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;text-decoration:none;transition:background-color 150ms,color 150ms}.ds-nav-item:hover{background:rgba(29,43,56,.7);color:var(--color-ink)}.ds-nav-item-active{background:var(--color-paper-2);color:var(--color-ink)}.ds-nav-item:focus-visible{outline:2px solid var(--color-carbon);outline-offset:2px}"
+    },
+    {
+      "name": "Seção de trabalho",
+      "kind": "card",
+      "refersTo": "section",
+      "description": "Painel de dados com título e régua discreta.",
+      "html": "<section class=\"ds-section\"><h2 class=\"ds-section-title\">Último trabalho</h2><p class=\"ds-section-body\">128 de 128 tarefas</p></section>",
+      "css": ".ds-section{padding:20px;border:1px solid var(--color-rule);border-radius:16px;background:var(--color-paper-2);color:var(--color-ink);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-section-title{margin:0 0 16px;font-size:.8125rem;font-weight:600;line-height:1.25rem}.ds-section-body{margin:0;color:var(--color-ink-2);font-size:.9375rem;line-height:1.4rem;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Convite inicial",
+      "kind": "card",
+      "description": "Cartão âmbar que abre o fluxo de tradução no painel.",
+      "html": "<section class=\"ds-start\"><h2 class=\"ds-start-title\">Começar uma tradução</h2><p class=\"ds-start-copy\">Escolha um vídeo ou importe um curso.</p><a class=\"ds-start-action\" href=\"#novo\">Começar ↗</a></section>",
+      "css": ".ds-start{min-height:14rem;display:flex;flex-direction:column;justify-content:flex-end;padding:24px;border-radius:16px;background:var(--color-canary);color:var(--color-canary-ink);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-start-title{margin:0;font-size:1.625rem;line-height:2rem;font-weight:600;letter-spacing:-.03em}.ds-start-copy{margin:8px 0 20px;font-size:.8125rem;line-height:1.25rem}.ds-start-action{align-self:flex-start;padding:.625rem .875rem;border-radius:8px;background:#1b2a34;color:var(--color-canary);font-size:.8125rem;font-weight:600;text-decoration:none}.ds-start-action:hover{background:#293c49}.ds-start-action:focus-visible{outline:2px solid var(--color-carbon);outline-offset:2px}"
+    },
+    {
+      "name": "Estado do trabalho",
+      "kind": "chip",
+      "description": "Ícone e palavra indicam aviso sem depender apenas da cor.",
+      "html": "<span class=\"ds-status\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" width=\"14\" height=\"14\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.25\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m10.3 3.4-8.2 14.2A2 2 0 0 0 3.8 20h16.4a2 2 0 0 0 1.7-2.4L13.7 3.4a2 2 0 0 0-3.4 0Z\"/><path d=\"M12 9v4m0 4h.01\"/></svg>Concluído com avisos</span>",
+      "css": ".ds-status{display:inline-flex;align-items:center;gap:.375rem;color:var(--color-warn);font:600 .8125rem/1.25rem \"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif;white-space:nowrap}.ds-status svg{flex:none}"
+    },
+    {
+      "name": "Progresso",
+      "kind": "custom",
+      "description": "Trilha fina com preenchimento âmbar e contagem tabular de tarefas.",
+      "html": "<div class=\"ds-progress\"><div class=\"ds-progress-track\" role=\"progressbar\" aria-label=\"128 de 128 tarefas\" aria-valuemin=\"0\" aria-valuemax=\"128\" aria-valuenow=\"128\"><div class=\"ds-progress-fill\"></div></div><span class=\"ds-progress-count\">128 de 128 tarefas</span></div>",
+      "css": ".ds-progress{display:flex;align-items:center;gap:12px;min-width:0;font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-progress-track{height:6px;min-width:64px;flex:1;overflow:hidden;border-radius:2px;background:var(--color-rule)}.ds-progress-fill{width:100%;height:100%;background:var(--color-carbon);transition:width 200ms cubic-bezier(.16,1,.3,1)}.ds-progress-count{flex:none;color:var(--color-ink-2);font-size:.75rem;line-height:1rem;font-variant-numeric:tabular-nums}"
+    },
+    {
+      "name": "Quadro de etapa",
+      "kind": "custom",
+      "description": "Quadro numerado de uma etapa concluída.",
+      "html": "<div class=\"ds-stage\" aria-label=\"Áudio: concluído\"><div class=\"ds-stage-top\"><span>01</span><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.5\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"m5 12 4 4L19 6\"/></svg></div><span class=\"ds-stage-name\">Áudio</span></div>",
+      "css": ".ds-stage{width:8rem;min-height:5rem;padding:10px 12px;border:1px solid var(--color-rule);border-radius:8px;background:var(--color-paper);font-family:\"Segoe UI Variable Text\",\"Segoe UI\",system-ui,sans-serif}.ds-stage-top{display:flex;justify-content:space-between;align-items:flex-start;height:28px;color:var(--color-ok);font-size:.8125rem;font-weight:600;font-variant-numeric:tabular-nums}.ds-stage-top span{color:var(--color-ink-3);font-size:.75rem}.ds-stage-name{color:var(--color-ink-2);font-size:.75rem;line-height:1rem}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Cinemateca contemporânea",
+    "overview": "BABELITH é um arquivo de filmes em trabalho. A interface usa azul grafite profundo, painéis planos e tipografia marfim para deixar visíveis o próximo passo, a fila e os resultados de cada vídeo. O âmbar concentra a ação principal; cores de estado aparecem onde um trabalho exige atenção.\n\nA composição é de ferramenta de desktop: coluna de navegação persistente, cabeçalho compacto, superfícies de dados densas e espaço suficiente para nomes longos de arquivos, inclusive CJK. As etapas de processamento formam uma sequência de quadros numerados, com progresso expresso por contagens reais.",
+    "keyCharacteristics": [
+      "Coluna escura persistente, área de trabalho em grafite e cartões azulados.",
+      "Uma ação de início em âmbar se destaca no painel; controles de rotina são contidos.",
+      "Rótulos curtos, números alinhados e estados comunicados por palavra e ícone.",
+      "Superfícies planas, divisórias discretas e foco de teclado visível."
+    ],
+    "rules": [
+      {
+        "name": "The Status Has a Name Rule",
+        "body": "Todo estado aparece com palavra e ícone ou contagem; a cor reforça a leitura, sem carregá-la sozinha.",
+        "section": "colors"
+      },
+      {
+        "name": "The Readable Filename Rule",
+        "body": "Nomes de mídia conservam seu texto original e recebem espaço prioritário; em linhas estreitas podem truncar visualmente, com acesso ao nome completo pelo título do elemento.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat Archive Rule",
+        "body": "Painéis repousam no plano da interface; borda e tom definem separação, sem sombra decorativa.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do usar o âmbar para a ação principal e o progresso, mantendo as ações de rotina em botões de contorno.",
+      "Do manter nomes originais de arquivos, inclusive CJK, e mostrar contagens numéricas tabulares quando houver progresso real.",
+      "Do comunicar falha, revisão, execução e conclusão com palavra e ícone além da cor.",
+      "Do preservar o foco visível e o comportamento de redução de movimento do stylesheet."
+    ],
+    "donts": [
+      "Don't adicionar sombras, brilho, granulação falsa ou bobinas decorativas à interface.",
+      "Don't transformar status em pontos coloridos sem nome ou progresso em porcentagem fictícia.",
+      "Don't usar uma cor de erro como chamada principal para trabalho normal."
+    ]
+  }
+}

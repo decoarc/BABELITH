@@ -58,8 +58,8 @@ Os arquivos vão para `exports\<curso>\<mídia>\pt-BR\r<revisão>\`. Nada é sob
 **MKV (modo `full`):**
 
 - vídeo `0:v:0` em stream copy, nunca recodificado;
-- áudio original selecionado, em cópia, `title=Original`, idioma de origem;
-- dublagem `title=Dublado PT-BR`, `language=por`, faixa padrão; FLAC, ou AAC 192k com `params.export.audio_codec: aac`;
+- dublagem como primeira faixa de áudio e única faixa padrão, `title=Dublado PT-BR`, `language=por`; AAC 192k por padrão, ou FLAC com `params.export.audio_codec: flac`;
+- áudio original selecionado como segunda faixa, em cópia, `title=Original`, idioma de origem;
 - legendas SRT de origem e PT-BR, nenhuma padrão;
 - capítulos da origem.
 

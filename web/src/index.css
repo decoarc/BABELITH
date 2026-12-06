@@ -1,30 +1,28 @@
 @import "tailwindcss";
 
 /*
- * BABELITH, the cue sheet: the white top copy is the ground, the canary copy is the rail,
- * carbon ink sets the text, the form's printed rules are hairlines, and grease-pencil red marks
- * failures. Regions are ruled, never boxed: no shadows, no gradients, no rounded cards.
+ * BABELITH desktop: a quiet, dark archive for long-running translation work.
  */
 @theme {
-  --color-paper: oklch(0.992 0.002 100);
-  --color-paper-2: oklch(0.968 0.006 255);
-  --color-canary: oklch(0.945 0.072 98);
-  --color-canary-2: oklch(0.895 0.098 95);
-  --color-canary-ink: oklch(0.32 0.05 85);
-  --color-ink: oklch(0.25 0.04 270);
-  --color-ink-2: oklch(0.45 0.03 270);
-  --color-ink-3: oklch(0.52 0.02 270);
-  --color-rule: oklch(0.86 0.025 255);
-  --color-rule-2: oklch(0.7 0.035 260);
-  --color-carbon: oklch(0.45 0.17 272);
-  --color-carbon-2: oklch(0.38 0.16 272);
-  --color-carbon-wash: oklch(0.95 0.03 272);
-  --color-pencil: oklch(0.52 0.19 28);
-  --color-pencil-wash: oklch(0.96 0.025 28);
-  --color-pink: oklch(0.935 0.04 0);
-  --color-pink-ink: oklch(0.42 0.13 0);
-  --color-ok: oklch(0.47 0.1 150);
-  --color-warn: oklch(0.5 0.11 65);
+  --color-paper: #131e29;
+  --color-paper-2: #1d2b38;
+  --color-canary: #e8b877;
+  --color-canary-2: #f5ca90;
+  --color-canary-ink: #17232e;
+  --color-ink: #f2f3f0;
+  --color-ink-2: #b9c8d2;
+  --color-ink-3: #94a9b7;
+  --color-rule: #344757;
+  --color-rule-2: #536a7c;
+  --color-carbon: #f0b96e;
+  --color-carbon-2: #f9ca8c;
+  --color-carbon-wash: #31404b;
+  --color-pencil: #ff928e;
+  --color-pencil-wash: #3b2932;
+  --color-pink: #382a36;
+  --color-pink-ink: #ffc0c4;
+  --color-ok: #8bd6b4;
+  --color-warn: #f4c579;
 
   --font-sans: "Segoe UI Variable Text", "Segoe UI", system-ui, "Microsoft YaHei UI",
     "PingFang SC", "Noto Sans CJK SC", sans-serif;
@@ -35,24 +33,24 @@
   --text-xs--line-height: 1rem;
   --text-sm: 0.8125rem;
   --text-sm--line-height: 1.25rem;
-  --text-base: 0.875rem;
-  --text-base--line-height: 1.25rem;
-  --text-lg: 1rem;
-  --text-lg--line-height: 1.5rem;
-  --text-xl: 1.125rem;
-  --text-xl--line-height: 1.5rem;
-  --text-2xl: 1.375rem;
-  --text-2xl--line-height: 1.75rem;
+  --text-base: 0.9375rem;
+  --text-base--line-height: 1.4rem;
+  --text-lg: 1.0625rem;
+  --text-lg--line-height: 1.55rem;
+  --text-xl: 1.25rem;
+  --text-xl--line-height: 1.7rem;
+  --text-2xl: 1.625rem;
+  --text-2xl--line-height: 2rem;
 
   --radius-xs: 2px;
-  --radius-sm: 3px;
+  --radius-sm: 8px;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 @layer base {
   html {
-    color-scheme: light;
+    color-scheme: dark;
     background: var(--color-paper);
     color: var(--color-ink);
     font-family: var(--font-sans);
@@ -108,8 +106,8 @@
     display: inline-flex;
     align-items: center;
     gap: 0.375rem;
-    height: 2rem;
-    padding-inline: 0.75rem;
+    height: 2.375rem;
+    padding-inline: 0.875rem;
     border-radius: var(--radius-sm);
     border: 1px solid transparent;
     font-size: var(--text-sm);
@@ -126,7 +124,7 @@
   }
   .btn-primary {
     background: var(--color-carbon);
-    color: white;
+    color: var(--color-canary-ink);
   }
   .btn-primary:hover:not(:disabled) {
     background: var(--color-carbon-2);
@@ -150,22 +148,22 @@
   .btn-danger:focus-visible {
     background: var(--color-pencil);
     border-color: var(--color-pencil);
-    color: white;
+    color: var(--color-canary-ink);
   }
 
   .field {
-    height: 2rem;
-    padding-inline: 0.5rem;
+    height: 2.375rem;
+    padding-inline: 0.625rem;
     border: 1px solid var(--color-rule-2);
     border-radius: var(--radius-sm);
-    background: white;
+    background: var(--color-paper);
     color: var(--color-ink);
     font-size: var(--text-sm);
   }
   select.field {
     appearance: none;
     padding-right: 1.75rem;
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23464b5e' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23b9c8d2' stroke-width='2.25' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: right 0.4rem center;
     background-size: 1rem;
@@ -179,6 +177,9 @@
   }
   .field[aria-invalid="true"] {
     border-color: var(--color-pencil);
+  }
+  .field::placeholder {
+    color: var(--color-ink-3);
   }
 }
 

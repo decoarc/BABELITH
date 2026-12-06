@@ -1,4 +1,4 @@
-"""MKV mux (ADR 0007 §6): original video (copy) + original audio (copy) + PT-BR dub + SRT tracks.
+"""MKV mux (ADR 0007 §6): original video (copy) + PT-BR dub + original audio (copy) + SRT tracks.
 
 Written to ``<name>.partial.mkv`` next to the target, verified (stream kinds and languages,
 video packet hash, dub duration against the original audio), then renamed. Never overwrites;
@@ -91,24 +91,24 @@ def build_mux_args(plan: MuxPlan, out_tmp: Path) -> list[str]:
         args += ["-i", str(s.path)]
     if plan.video:
         args += ["-map", "0:v:0"]
-    args += ["-map", f"0:{plan.original_audio_index}", "-map", "1:a:0"]
+    args += ["-map", "1:a:0", "-map", f"0:{plan.original_audio_index}"]
     for k in range(len(plan.subtitles)):
         args += ["-map", f"{k + 2}:0"]
     args += ["-map_chapters", "0"]
     if plan.video:
         args += ["-c:v", "copy"]
-    args += ["-c:a:0", "copy", "-c:a:1", plan.dub_codec]
+    args += ["-c:a:0", plan.dub_codec, "-c:a:1", "copy"]
     if plan.dub_codec == "aac":
-        args += ["-b:a:1", "192k"]
+        args += ["-b:a:0", "192k"]
     args += ["-c:s", "srt"]
-    args += ["-metadata:s:a:0", f"language={plan.original_language}"]
-    args += ["-metadata:s:a:0", "title=Original"]
-    args += ["-metadata:s:a:1", f"language={DUB_LANGUAGE}", "-metadata:s:a:1", f"title={DUB_TITLE}"]
+    args += ["-metadata:s:a:0", f"language={DUB_LANGUAGE}", "-metadata:s:a:0", f"title={DUB_TITLE}"]
+    args += ["-metadata:s:a:1", f"language={plan.original_language}"]
+    args += ["-metadata:s:a:1", "title=Original"]
     for k, s in enumerate(plan.subtitles):
         args += [f"-metadata:s:s:{k}", f"language={s.language}"]
         args += [f"-metadata:s:s:{k}", f"title={s.title}"]
         args += [f"-disposition:s:{k}", "0"]
-    args += ["-disposition:a:0", "0", "-disposition:a:1", "default"]
+    args += ["-disposition:a:0", "default", "-disposition:a:1", "0"]
     args += ["-f", "matroska", str(out_tmp)]
     return args
 
@@ -130,20 +130,23 @@ def _verify(plan: MuxPlan, partial: Path) -> MuxResult:
     p = probe(partial)
     streams = _streams(p)
     expected = ([("video", None)] if plan.video else []) + [
-        ("audio", plan.original_language), ("audio", DUB_LANGUAGE),
+        ("audio", DUB_LANGUAGE), ("audio", plan.original_language),
         *(("subtitle", s.language) for s in plan.subtitles),
     ]  # fmt: skip
     got = [(s["kind"], s["language"] if s["kind"] != "video" else None) for s in streams]
     if got != expected:
         raise MuxVerificationError(f"faixas inesperadas no MKV: {got} (esperado {expected})")
+    audio = [s for s in streams if s["kind"] == "audio"]
+    if not audio[0]["default"] or audio[1]["default"] or audio[0]["codec"] != plan.dub_codec:
+        raise MuxVerificationError("a faixa dublada não é a única faixa de áudio padrão")
     video_hash = None
     if plan.video:
         video_hash = video_packet_hash(partial)
         if video_hash != video_packet_hash(plan.source):
             raise MuxVerificationError("o vídeo do MKV difere do original (cópia não idêntica)")
     audio_raw = [s for s in raw_streams(p.raw) if s.get("codec_type") == "audio"]
-    orig = stream_duration_ms(audio_raw[0]) or p.duration_ms
-    dub = stream_duration_ms(audio_raw[1]) or p.duration_ms
+    dub = stream_duration_ms(audio_raw[0]) or p.duration_ms
+    orig = stream_duration_ms(audio_raw[1]) or p.duration_ms
     if not duration_within(dub, orig, DURATION_TOLERANCE_MS):
         raise MuxVerificationError(
             f"a dublagem dura {dub} ms e o áudio original {orig} ms (tolerância "

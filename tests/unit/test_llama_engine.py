@@ -48,6 +48,7 @@ def test_request_maps_to_delimited_json_chat(mod: Any, tmp_path: Path) -> None:
     body = seen[0]
     assert body["response_format"] == {"type": "json_object"} and body["seed"] == 1236
     assert body["temperature"] == 0.2
+    assert body["chat_template_kwargs"] == {"enable_thinking": False}
     assert body["messages"][0]["role"] == "system" and "<<<DATA" in body["messages"][1]["content"]
     assert '"reasons"' in body["messages"][1]["content"]
     assert result["units"] == [{"id": "u1", "dub_text": "Veja antes."}]

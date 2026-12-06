@@ -217,7 +217,8 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /** Existing Exports */
+        get: operations["existing_exports_api_v1_jobs__job_id__exports_get"];
         put?: never;
         /**
          * Export
@@ -225,6 +226,23 @@ export interface paths {
          *     read-only engine and never holds the worker's write lock during a long mux.
          */
         post: operations["export_api_v1_jobs__job_id__exports_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/exports/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Open Export Directory */
+        post: operations["open_export_directory_api_v1_jobs__job_id__exports_open_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -642,6 +660,13 @@ export interface components {
              * @enum {string}
              */
             overall: "PASS" | "WARN" | "FAIL" | "NOT_RUN";
+        };
+        /** ExistingExportsOut */
+        ExistingExportsOut: {
+            /** Directory */
+            directory: string;
+            /** Files */
+            files: string[];
         };
         /** ExportIn */
         ExportIn: {
@@ -1423,6 +1448,7 @@ export interface operations {
                 course?: string | null;
                 limit?: number;
                 cursor?: string | null;
+                order?: "oldest" | "newest";
             };
             header?: never;
             path?: never;
@@ -1547,6 +1573,37 @@ export interface operations {
             };
         };
     };
+    existing_exports_api_v1_jobs__job_id__exports_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExistingExportsOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     export_api_v1_jobs__job_id__exports_post: {
         parameters: {
             query?: never;
@@ -1570,6 +1627,35 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["OperationRef"];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_export_directory_api_v1_jobs__job_id__exports_open_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

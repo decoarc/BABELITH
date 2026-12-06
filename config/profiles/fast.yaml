@@ -77,4 +77,4 @@ params:
     sample_rate: 48000
     channels: 2
   export:
-    audio_codec: flac
+    audio_codec: aac

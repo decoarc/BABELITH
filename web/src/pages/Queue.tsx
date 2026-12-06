@@ -86,6 +86,11 @@ function RowActions({ job, onError }: { job: JobItem; onError: (e: unknown) => v
     );
   return (
     <div className="flex items-center justify-end gap-2">
+      {(job.state === "completed_with_warnings" || job.state === "needs_review") && (
+        <Link to={`/fila/${job.id}#revisao`} className="btn btn-secondary text-warn">
+          {t.queue.viewWarnings}
+        </Link>
+      )}
       {button("resume", t.queue.resume)}
       {button("pause", t.queue.pause)}
       {button("retry", t.queue.retry)}
@@ -129,8 +134,9 @@ export function Queue() {
   return (
     <>
       <PageHeader title={t.nav.queue} />
-      <div className="px-8 py-5">
-        <div role="group" aria-label={t.queue.filters} className="mb-4 flex flex-wrap items-end gap-4">
+      <div className="px-8 py-6">
+        <div className="rounded-2xl border border-rule bg-paper-2 p-5">
+        <div role="group" aria-label={t.queue.filters} className="mb-4 flex flex-wrap items-end gap-4 border-b border-rule pb-5">
           <label className="flex flex-col gap-1">
             <span className="form-label">{t.queue.state}</span>
             <select className="field min-w-44" value={state} onChange={(e) => set("state", e.target.value)}>
@@ -165,7 +171,7 @@ export function Queue() {
           <div className="overflow-x-auto">
         <table className="w-full min-w-[44rem] border-collapse text-left">
             <thead>
-              <tr className="border-y border-rule-2">
+              <tr className="border-b border-rule-2">
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.media}</th>
                 <th className="form-label hidden py-2 pr-4 font-semibold xl:table-cell">{t.queue.mode}</th>
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.state}</th>
@@ -224,6 +230,7 @@ export function Queue() {
             {t.queue.more}
           </button>
         )}
+        </div>
       </div>
     </>
   );

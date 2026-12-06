@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path, PurePath
 from typing import Any, Literal
@@ -16,6 +19,7 @@ from babelith.api.operations import Operation
 from babelith.api.pagination import LimitQuery, Page, decode_cursor, encode_cursor
 from babelith.api.schemas import (
     AcceptIn,
+    ExistingExportsOut,
     ExportIn,
     ExportResultOut,
     IssueOut,
@@ -31,7 +35,7 @@ from babelith.api.schemas import (
     TaskOut,
 )
 from babelith.application.courses import create_course_jobs
-from babelith.application.exports import export_job_result, missing_units
+from babelith.application.exports import existing_export_files, export_job_result, missing_units
 from babelith.application.issues import accept_issue, list_issues
 from babelith.application.jobs import (
     JobRequest,
@@ -85,18 +89,19 @@ def job_out(s: Session, job_id: str) -> JobOut:
 
 @router.get("/jobs")
 def list_jobs(request: Request, state: str | None = None, course: str | None = None,
-              limit: int = LimitQuery, cursor: str | None = None) -> Page[JobItem]:  # fmt: skip
+              limit: int = LimitQuery, cursor: str | None = None,
+              order: Literal["oldest", "newest"] = "oldest") -> Page[JobItem]:  # fmt: skip
     st = api_state(request)
     with st.read() as s:
         q = (select(Job, MediaAsset).join(MediaAsset, MediaAsset.id == Job.media_id)
-             .order_by(Job.seq))  # fmt: skip
+             .order_by(Job.seq.desc() if order == "newest" else Job.seq))  # fmt: skip
         if state is not None:
             q = q.where(Job.state == state)
         if course is not None:
             q = q.where(MediaAsset.course_id == course)
         if cursor is not None:
             (after,) = decode_cursor(cursor)
-            q = q.where(Job.seq > int(after))
+            q = q.where(Job.seq < int(after) if order == "newest" else Job.seq > int(after))
         rows = [(r[0], r[1]) for r in s.execute(q.limit(limit + 1))]
         page = rows[:limit]
         counts = {jid: (int(d or 0), int(n)) for jid, d, n in s.execute(
@@ -255,3 +260,28 @@ def export(request: Request, job_id: str, body: ExportIn) -> OperationRef:
         return out.model_dump()
 
     return OperationRef(operation_id=st.operations.submit("export", run).id)
+
+
+@router.get("/jobs/{job_id}/exports")
+def existing_exports(request: Request, job_id: str) -> ExistingExportsOut:
+    st = api_state(request)
+    with st.read() as s:
+        require(s, Job, job_id, "job")
+        directory, paths = existing_export_files(s, st.ctx.ws, job_id)
+    return ExistingExportsOut(
+        directory=str(directory),
+        files=[p.relative_to(st.ctx.ws.exports_dir).as_posix() for p in paths],
+    )
+
+
+@router.post("/jobs/{job_id}/exports/open", status_code=204)
+def open_export_directory(request: Request, job_id: str) -> None:
+    st = api_state(request)
+    with st.read() as s:
+        require(s, Job, job_id, "job")
+        directory, _ = existing_export_files(s, st.ctx.ws, job_id)
+    directory.mkdir(parents=True, exist_ok=True)
+    if sys.platform == "win32":
+        os.startfile(directory)  # pyright: ignore[reportAttributeAccessIssue]
+    else:
+        subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(directory)])

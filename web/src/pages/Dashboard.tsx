@@ -1,10 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { CircleAlert, CirclePause, CircleX, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, CircleAlert, CirclePause, CircleX, FileVideo2, TriangleAlert } from "lucide-react";
 import { Link } from "react-router";
 import { api } from "../api/client";
-import type { Summary, Worker } from "../api/types";
+import type { JobItem, Summary, Worker } from "../api/types";
 import { ErrorBox } from "../components/ErrorBox";
 import { PageHeader } from "../components/Layout";
+import { ProgressBar } from "../components/ProgressBar";
 import { Section } from "../components/Section";
 import { StatusBadge } from "../components/StatusBadge";
 import { t } from "../i18n/pt-BR";
@@ -12,6 +13,7 @@ import { bytes, when } from "../lib/format";
 
 type Check = { id: string; status: string; message: string; code: string | null };
 type Doctor = { overall: string; created_at: string; checks: Check[] };
+type JobPage = { items: JobItem[]; next_cursor: string | null };
 
 const STATE_ORDER = Object.keys(t.job.state);
 
@@ -162,44 +164,87 @@ function DoctorBlock() {
 
 export function Dashboard() {
   const summary = useQuery({ queryKey: ["summary"], queryFn: () => api.get<Summary>("/system/summary") });
+  const recent = useQuery({
+    queryKey: ["jobs", "recent"],
+    queryFn: () => api.get<JobPage>("/jobs", { order: "newest", limit: 1 }),
+    refetchInterval: 5000,
+  });
   const s = summary.data;
   return (
     <>
       <PageHeader title={t.nav.dashboard} />
-      <div className="grid gap-x-12 gap-y-8 px-8 py-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="space-y-8">
-          <QueueNeeds summary={s} />
-          <Section title={t.dashboard.jobs}>
-            {summary.error ? (
-              <ErrorBox error={summary.error} onRetry={() => void summary.refetch()} />
-            ) : s ? (
-              <JobsBlock summary={s} />
-            ) : (
-              <p className="text-ink-2">{t.common.loading}</p>
-            )}
-          </Section>
-        </div>
-        <div className="space-y-8">
-          {s && (
-            <div className="grid gap-8 sm:grid-cols-3">
-              <Section title={t.dashboard.library}>
-                <p className="figures text-lg font-semibold">{t.dashboard.media(s.media_count)}</p>
-                <p className="figures text-sm text-ink-2">{t.dashboard.hours(s.media_hours)}</p>
-              </Section>
-              <Section title={t.dashboard.storage}>
-                <StorageBlock summary={s} />
-              </Section>
-              <Section title={t.dashboard.issues}>
-                <Link to="/fila?state=needs_review" className="block hover:text-carbon">
-                  <p className={`figures text-lg font-semibold ${s.open_issues.blocker ? "text-pencil" : ""}`}>
-                    {t.dashboard.blockers(s.open_issues.blocker)}
-                  </p>
-                  <p className="figures text-sm text-ink-2">{t.dashboard.warnings(s.open_issues.warning)}</p>
+      <div className="px-8 py-6">
+        <div className="grid gap-6 lg:grid-cols-[minmax(0,1.45fr)_minmax(17rem,1fr)]">
+          <div className="space-y-6">
+            <section className="flex min-h-56 flex-col justify-between rounded-2xl bg-canary p-6 text-canary-ink sm:p-7">
+              <div className="flex size-12 items-center justify-center rounded-xl bg-[#1b2a34] text-canary">
+                <FileVideo2 aria-hidden="true" className="size-6" strokeWidth={1.75} />
+              </div>
+              <div className="mt-6">
+                <h2 className="text-2xl font-semibold tracking-[-0.03em]">{t.dashboard.startTitle}</h2>
+                <p className="mt-2 max-w-md text-sm text-canary-ink/85">{t.dashboard.startDescription}</p>
+                <Link to="/novo" className="btn mt-5 bg-[#1b2a34] text-canary hover:bg-[#293c49]">
+                  {t.dashboard.startAction}
+                  <ArrowUpRight aria-hidden="true" className="size-4" />
                 </Link>
-              </Section>
-            </div>
-          )}
-          <DoctorBlock />
+              </div>
+            </section>
+            <QueueNeeds summary={s} />
+            <Section title={t.dashboard.recent}>
+              {recent.error ? (
+                <ErrorBox error={recent.error} onRetry={() => void recent.refetch()} />
+              ) : recent.data?.items[0] ? (
+                <Link to={`/fila/${recent.data.items[0].id}`} className="group block rounded-lg hover:text-carbon">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="min-w-0 truncate text-base font-semibold" title={recent.data.items[0].media_name}>
+                      {recent.data.items[0].media_name}
+                    </span>
+                    <StatusBadge state={recent.data.items[0].state} />
+                  </div>
+                  <p className="mt-1 text-xs text-ink-2">{t.mode[recent.data.items[0].mode] ?? recent.data.items[0].mode}</p>
+                  <div className="mt-4">
+                    <ProgressBar done={recent.data.items[0].progress.done} total={recent.data.items[0].progress.total} />
+                  </div>
+                  <span className="mt-3 inline-flex items-center gap-1 text-sm font-semibold text-carbon group-hover:underline">
+                    {t.dashboard.openJob} <ArrowUpRight aria-hidden="true" className="size-4" />
+                  </span>
+                </Link>
+              ) : (
+                <p className="text-ink-2">{recent.isLoading ? t.common.loading : t.dashboard.noJobs}</p>
+              )}
+            </Section>
+            <Section title={t.dashboard.jobs}>
+              {summary.error ? (
+                <ErrorBox error={summary.error} onRetry={() => void summary.refetch()} />
+              ) : s ? (
+                <JobsBlock summary={s} />
+              ) : (
+                <p className="text-ink-2">{t.common.loading}</p>
+              )}
+            </Section>
+          </div>
+          <div className="space-y-4">
+            {s && (
+              <>
+                <Section title={t.dashboard.library}>
+                  <p className="figures text-lg font-semibold">{t.dashboard.media(s.media_count)}</p>
+                  <p className="figures text-sm text-ink-2">{t.dashboard.hours(s.media_hours)}</p>
+                </Section>
+                <Section title={t.dashboard.storage}>
+                  <StorageBlock summary={s} />
+                </Section>
+                <Section title={t.dashboard.issues}>
+                  <Link to="/fila?state=needs_review" className="block hover:text-carbon">
+                    <p className={`figures text-lg font-semibold ${s.open_issues.blocker ? "text-pencil" : ""}`}>
+                      {t.dashboard.blockers(s.open_issues.blocker)}
+                    </p>
+                    <p className="figures text-sm text-ink-2">{t.dashboard.warnings(s.open_issues.warning)}</p>
+                  </Link>
+                </Section>
+              </>
+            )}
+            <DoctorBlock />
+          </div>
         </div>
       </div>
     </>

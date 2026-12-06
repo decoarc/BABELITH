@@ -352,6 +352,27 @@
         "title": "DoctorOut",
         "type": "object"
       },
+      "ExistingExportsOut": {
+        "properties": {
+          "directory": {
+            "title": "Directory",
+            "type": "string"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Files",
+            "type": "array"
+          }
+        },
+        "required": [
+          "directory",
+          "files"
+        ],
+        "title": "ExistingExportsOut",
+        "type": "object"
+      },
       "ExportIn": {
         "properties": {
           "format": {
@@ -2331,6 +2352,20 @@
               ],
               "title": "Cursor"
             }
+          },
+          {
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "oldest",
+              "enum": [
+                "oldest",
+                "newest"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2503,6 +2538,46 @@
       }
     },
     "/api/v1/jobs/{job_id}/exports": {
+      "get": {
+        "operationId": "existing_exports_api_v1_jobs__job_id__exports_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExistingExportsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Existing Exports",
+        "tags": [
+          "jobs"
+        ]
+      },
       "post": {
         "description": "Export as an operation. ``export_job_result`` only reads the database, so it runs on the\nread-only engine and never holds the worker's write lock during a long mux.",
         "operationId": "export_api_v1_jobs__job_id__exports_post",
@@ -2550,6 +2625,41 @@
           }
         },
         "summary": "Export",
+        "tags": [
+          "jobs"
+        ]
+      }
+    },
+    "/api/v1/jobs/{job_id}/exports/open": {
+      "post": {
+        "operationId": "open_export_directory_api_v1_jobs__job_id__exports_open_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open Export Directory",
         "tags": [
           "jobs"
         ]

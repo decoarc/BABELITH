@@ -54,7 +54,7 @@ from babelith.voices.profile import NO_VOICE, load_voice
 
 # Bump when the stage's algorithm changes (fingerprint input).
 UTTER_ALGO_VERSION = 2  # 2: records missing_translation
-ADAPT_ALGO_VERSION = 1
+ADAPT_ALGO_VERSION = 2  # 2: disable thinking in the LLM runtime
 TTS_ALGO_VERSION = 1
 PREVIEW_ALGO_VERSION = 1
 FIT_ALGO_VERSION = 2  # 2: ok takes cut to their planned slot

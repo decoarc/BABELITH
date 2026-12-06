@@ -34,6 +34,7 @@ describe("JobDetail", () => {
     const calls = fakeApi({
       "GET /jobs/j1": job,
       "GET /jobs/j1/issues": { items: [issue], next_cursor: null },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: [] },
     });
     renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
     fireEvent.click(await screen.findByRole("button", { name: "Aceitar" }));
@@ -53,6 +54,7 @@ describe("JobDetail", () => {
     fakeApi({
       "GET /jobs/j1": { ...job, state: "completed" },
       "GET /jobs/j1/issues": { items: [], next_cursor: null },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: [] },
       "POST /jobs/j1/exports": { operation_id: "op1" },
       "GET /operations/op1": () => {
         polls += 1;
@@ -73,10 +75,30 @@ describe("JobDetail", () => {
     expect(await screen.findByText("Pintura/Aula 明/pt-BR/r1/aula.pt-BR.srt", {}, { timeout: 4000 })).toBeInTheDocument();
   });
 
+  it("shows open review points before export and loads further issue pages", async () => {
+    const calls = fakeApi({
+      "GET /jobs/j1": job,
+      "GET /jobs/j1/issues": (_body: unknown, url: URL) => url.searchParams.has("cursor")
+        ? { items: [{ ...issue, id: "i2", message: "Segundo aviso" }], next_cursor: null }
+        : { items: [issue], next_cursor: "next-page" },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: [] },
+    });
+    renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
+    const exportTitle = await screen.findByText("Exportação");
+    const reviewTitle = screen.getByText("Pontos de revisão");
+    expect(reviewTitle.compareDocumentPosition(exportTitle) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(await screen.findByText("Fala longa demais")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Carregar mais avisos" }));
+    expect(await screen.findByText("Segundo aviso")).toBeInTheDocument();
+    expect(calls.filter((call) => call.path === "/jobs/j1/issues")).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: "Carregar mais avisos" })).toBeNull();
+  });
+
   it("names task states and info issues in Portuguese", async () => {
     fakeApi({
       "GET /jobs/j1": job,
       "GET /jobs/j1/issues": { items: [{ ...issue, severity: "info", message: "voz sem ritmo calibrado" }], next_cursor: null },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: [] },
     });
     renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
     expect(await screen.findByRole("columnheader", { name: "Etapa" })).toBeInTheDocument();
@@ -86,10 +108,25 @@ describe("JobDetail", () => {
   });
 
   it("opens no stream of its own", async () => {
-    fakeApi({ "GET /jobs/j1": job, "GET /jobs/j1/issues": { items: [], next_cursor: null } });
+    fakeApi({ "GET /jobs/j1": job, "GET /jobs/j1/issues": { items: [], next_cursor: null },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: [] } });
     const before = SilentEventSource.opened;
     renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
     await screen.findByRole("columnheader", { name: "Etapa" });
     expect(SilentEventSource.opened).toBe(before);
+  });
+
+  it("finds an existing export after reopening the job and opens its folder", async () => {
+    const calls = fakeApi({
+      "GET /jobs/j1": { ...job, state: "completed" },
+      "GET /jobs/j1/issues": { items: [], next_cursor: null },
+      "GET /jobs/j1/exports": { directory: "C:/BABELITH/exports/aula", files: ["aula.pt-BR.mkv"] },
+      "POST /jobs/j1/exports/open": {},
+    });
+    renderAt("/fila/j1", "/fila/:jobId", <JobDetail />);
+    expect(await screen.findByText("aula.pt-BR.mkv")).toBeInTheDocument();
+    expect(screen.getByText("C:/BABELITH/exports/aula")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Abrir pasta" }));
+    await waitFor(() => expect(calls).toContainEqual({ method: "POST", path: "/jobs/j1/exports/open", body: undefined }));
   });
 });

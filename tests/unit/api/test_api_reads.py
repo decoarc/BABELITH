@@ -74,6 +74,15 @@ def test_jobs_list_paginates_in_seq_order(client: TestClient, api_state: ApiStat
     assert p2["next_cursor"] is None
 
 
+def test_jobs_list_can_show_newest_first(client: TestClient, api_state: ApiState) -> None:
+    ids = [_job_with_tasks(api_state, 0, 0) for _ in range(3)]
+    p1 = client.get("/api/v1/jobs?order=newest&limit=2").json()
+    assert [j["id"] for j in p1["items"]] == ids[:0:-1]
+    p2 = client.get(f"/api/v1/jobs?order=newest&limit=2&cursor={p1['next_cursor']}").json()
+    assert [j["id"] for j in p2["items"]] == ids[:1]
+    assert p2["next_cursor"] is None
+
+
 def test_jobs_list_filters_by_state_and_course(client: TestClient, api_state: ApiState) -> None:
     with api_state.write() as s:
         c1, c2 = seed.course(s, root="D:/a"), seed.course(s, root="D:/b")

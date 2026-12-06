@@ -6,11 +6,11 @@
 
 ## Platform
 
-web
+Desktop no Windows, com interface local também acessível pelo navegador.
 
 ## Users
 
-Uma única pessoa, dona da máquina, que estuda arte (desenho, pintura digital, concept art, composição, anatomia) com cursos em inglês e mandarim e quer assisti-los em PT-BR. Usa Windows 11 num notebook com RTX 4070. O trabalho dela na UI é importar um curso, criar jobs, deixar a fila rodar por horas ou dias e voltar para conferir progresso, falhas e o que precisa de revisão. *(inferido: sessões curtas de verificação entre longos períodos sem olhar, com a UI aberta numa aba ao lado do trabalho.)*
+Uma única pessoa, dona da máquina, que estuda arte (desenho, pintura digital, concept art, composição, anatomia) com cursos em inglês e mandarim e quer assisti-los em PT-BR. Usa Windows 11 num notebook com RTX 4070. O trabalho dela na UI é escolher um vídeo ou importar um curso, criar jobs, deixar a fila rodar por horas ou dias e voltar para conferir progresso, falhas e o que precisa de revisão. *(inferido: sessões curtas de verificação entre longos períodos sem olhar, com a janela do aplicativo aberta ao lado do trabalho.)*
 
 ## Product Purpose
 
@@ -22,7 +22,7 @@ Processamento durável e honesto no próprio PC: unidades de trabalho com checkp
 
 ## Operating Context
 
-- Servidor só em 127.0.0.1, aberto por um atalho na Área de Trabalho; o worker é filho do servidor.
+- Servidor só em 127.0.0.1, aberto por um atalho na Área de Trabalho; o aplicativo desktop mostra a interface numa janela WebView2 e o worker é filho do servidor.
 - Jobs levam de minutos a horas; vídeos de 3 h ou mais são o caso de aceitação.
 - Telas do M7a: Dashboard, Biblioteca, Novo job, Fila (com detalhe do job). Editor, Configurações e Exportações ficam para o M7b.
 - Nomes de arquivo com espaços, acentos e caracteres CJK são comuns.
@@ -37,7 +37,7 @@ Processamento durável e honesto no próprio PC: unidades de trabalho com checkp
 
 ## Brand Commitments
 
-Nome: BABELITH. Strings da UI em PT-BR, com i18n preparada. Nenhum logo ou paleta existentes.
+Nome: BABELITH. Strings da UI em PT-BR, com i18n preparada. A interface desktop usa um monograma B e a paleta documentada em `DESIGN.md`.
 
 ## Evidence on Hand
 

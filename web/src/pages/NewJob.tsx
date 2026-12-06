@@ -1,11 +1,12 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { CircleCheck, CircleMinus, CircleX, TriangleAlert } from "lucide-react";
+import { ArrowUpRight, CircleCheck, CircleMinus, CircleX, FolderOpen, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/client";
 import { ErrorBox } from "../components/ErrorBox";
 import { PageHeader } from "../components/Layout";
 import { Section } from "../components/Section";
+import { VideoPicker } from "../components/VideoPicker";
 import { t } from "../i18n/pt-BR";
 
 type Mode = "subtitles" | "audio" | "full";
@@ -42,7 +43,8 @@ function Field({ label, htmlFor, children }: { label: string; htmlFor?: string; 
 export function NewJob() {
   const [params] = useSearchParams();
   const courseId = params.get("course");
-  const mediaId = courseId ? null : params.get("media");
+  const [pickedMediaId, setPickedMediaId] = useState<string | null>(null);
+  const mediaId = courseId ? null : pickedMediaId ?? params.get("media");
   const [source, setSource] = useState("en");
   const [mode, setMode] = useState<Mode>("subtitles");
   const [profileName, setProfileName] = useState<string | null>(null);
@@ -98,11 +100,21 @@ export function NewJob() {
   return (
     <>
       <PageHeader title={t.nav.newJob} />
-      <div className="max-w-3xl px-8 py-6">
+      <div className="max-w-4xl px-8 py-6">
+        {!courseId && <VideoPicker onSelect={setPickedMediaId} />}
         {!target ? (
-          <p className="text-ink-2">{t.newJob.pickFirst}</p>
+          <div className="flex items-center gap-4 rounded-xl border border-rule bg-paper-2 p-5">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-paper text-carbon">
+              <FolderOpen aria-hidden="true" className="size-5" />
+            </div>
+            <Link to="/biblioteca" className="flex min-w-0 flex-1 items-center justify-between gap-4 text-sm font-semibold text-ink hover:text-carbon">
+              {t.newJob.libraryAlternative}
+              <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
+            </Link>
+          </div>
         ) : (
           <form
+            className="rounded-2xl border border-rule bg-paper-2 p-6"
             onSubmit={(e) => {
               e.preventDefault();
               if (canCreate) create.mutate();

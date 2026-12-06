@@ -1,6 +1,7 @@
 """Import and export as server operations, with real FFmpeg and the fake profile."""
 
 import shutil
+import sys
 import time
 from collections.abc import Iterator
 from pathlib import Path
@@ -77,8 +78,37 @@ def test_import_operation(client: TestClient, tmp_path: Path, video_with_audio: 
     assert {i["status"] for i in again["result"]["items"]} == {"existing"}
 
 
+def test_single_video_from_desktop_picker_can_become_a_job(
+    client: TestClient, tmp_path: Path, video_with_audio: Path
+) -> None:
+    folder = tmp_path / "vídeos 明"
+    folder.mkdir()
+    chosen = folder / "aula 明.mkv"
+    shutil.copy(video_with_audio, chosen)
+    roots = client.post("/api/v1/import-roots", json={"path": str(folder)}).json()
+    operation = client.post(
+        "/api/v1/imports/commit",
+        json={"root_index": roots[0]["index"], "rel": chosen.name, "recursive": False},
+    )
+    result = _wait_op(client, operation.json()["operation_id"])["result"]
+    assert result["course_id"] is None
+    assert len(result["items"]) == 1
+    media_id = result["items"][0]["media_id"]
+    assert media_id and result["items"][0]["rel_path"] == chosen.name
+    created = client.post(
+        "/api/v1/jobs",
+        json={"media_id": media_id, "source_locale": "en", "mode": "subtitles", "profile": "fake"},
+    )
+    assert created.status_code == 201
+    assert created.json()["items"][0]["media_id"] == media_id
+
+
 def test_export_operation(
-    client: TestClient, state: ApiState, tmp_path: Path, video_with_audio: Path
+    client: TestClient,
+    state: ApiState,
+    tmp_path: Path,
+    video_with_audio: Path,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = _course(tmp_path, video_with_audio)
     idx = client.post("/api/v1/import-roots", json={"path": str(root)}).json()[0]["index"]
@@ -88,6 +118,7 @@ def test_export_operation(
     job_id = client.post("/api/v1/jobs", json=body).json()["items"][0]["job_id"]
     Worker(state.ctx, poll_s=0.05).run(until_idle=True)
     assert client.get(f"/api/v1/jobs/{job_id}").json()["state"] == "completed"
+    assert client.get(f"/api/v1/jobs/{job_id}/exports").json()["files"] == []
     r = client.post(f"/api/v1/jobs/{job_id}/exports", json={"format": "all"})
     assert r.status_code == 202
     op = _wait_op(client, r.json()["operation_id"])
@@ -96,10 +127,24 @@ def test_export_operation(
     assert files and all(not Path(f).is_absolute() for f in files)
     assert any(f.endswith(".srt") for f in files)
     assert all((state.ctx.ws.exports_dir / f).is_file() for f in files)
+    saved = client.get(f"/api/v1/jobs/{job_id}/exports").json()
+    assert set(files).issubset(saved["files"])
+    assert Path(saved["directory"]).is_dir()
+    opened: list[str] = []
+    if sys.platform == "win32":
+        monkeypatch.setattr("babelith.api.routes.jobs.os.startfile",
+                            lambda p: opened.append(str(p)))  # fmt: skip
+    else:
+        monkeypatch.setattr("babelith.api.routes.jobs.subprocess.Popen",
+                            lambda cmd: opened.append(cmd[-1]))  # fmt: skip
+    assert client.post(f"/api/v1/jobs/{job_id}/exports/open").status_code == 204
+    assert opened == [saved["directory"]]
 
 
 def test_export_of_unknown_job_is_404(client: TestClient) -> None:
     assert client.post("/api/v1/jobs/job_x/exports", json={"format": "all"}).status_code == 404
+    assert client.get("/api/v1/jobs/job_x/exports").status_code == 404
+    assert client.post("/api/v1/jobs/job_x/exports/open").status_code == 404
 
 
 def test_unknown_operation_is_404(client: TestClient) -> None:

@@ -21,7 +21,7 @@ describe("App", () => {
   it("shows the shell with navigation", () => {
     render(<App />);
     const nav = screen.getByRole("navigation", { name: "Principal" });
-    for (const name of ["Painel", "Biblioteca", "Novo job", "Fila"]) {
+    for (const name of ["Painel", "Biblioteca", "Nova tradução", "Fila"]) {
       expect(nav).toHaveTextContent(name);
     }
   });

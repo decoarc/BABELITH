@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleX, Info, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
@@ -79,10 +79,13 @@ function AcceptForm({ jobId, issue, onDone }: { jobId: string; issue: Issue; onD
 export function IssueList({ jobId }: { jobId: string }) {
   const [status, setStatus] = useState<"open" | "accepted">("open");
   const [accepting, setAccepting] = useState<string | null>(null);
-  const issues = useQuery({
+  const issues = useInfiniteQuery({
     queryKey: ["issues", jobId, status],
-    queryFn: () => api.get<Page<Issue>>(`/jobs/${jobId}/issues`, { status, limit: 200 }),
+    initialPageParam: "",
+    queryFn: ({ pageParam }) => api.get<Page<Issue>>(`/jobs/${jobId}/issues`, { status, limit: 100, cursor: pageParam }),
+    getNextPageParam: (lastPage) => lastPage.next_cursor ?? undefined,
   });
+  const items = issues.data?.pages.flatMap((page) => page.items) ?? [];
   const tab = (value: "open" | "accepted", label: string) => (
     <button
       type="button"
@@ -104,13 +107,14 @@ export function IssueList({ jobId }: { jobId: string }) {
         </div>
       }
     >
-      {issues.error ? (
+      {issues.error && items.length === 0 ? (
         <ErrorBox error={issues.error} onRetry={() => void issues.refetch()} />
-      ) : (issues.data?.items.length ?? 0) === 0 ? (
+      ) : items.length === 0 ? (
         <p className="text-ink-2">{issues.isLoading ? t.common.loading : t.issues.none}</p>
       ) : (
-        <ul>
-          {issues.data?.items.map((i) => {
+        <>
+          <ul className="max-h-80 overflow-y-auto pr-2" tabIndex={0} aria-label={t.issues.title}>
+          {items.map((i) => {
             const blocker = i.severity === "blocker";
             const info = i.severity === "info";
             const Icon = blocker ? CircleX : info ? Info : TriangleAlert;
@@ -144,7 +148,14 @@ export function IssueList({ jobId }: { jobId: string }) {
               </li>
             );
           })}
-        </ul>
+          </ul>
+          {issues.error && <ErrorBox error={issues.error} onRetry={() => void issues.fetchNextPage()} />}
+          {issues.hasNextPage && (
+            <button type="button" className="btn btn-secondary mt-3" disabled={issues.isFetchingNextPage} onClick={() => void issues.fetchNextPage()}>
+              {issues.isFetchingNextPage ? t.common.loading : t.issues.more}
+            </button>
+          )}
+        </>
       )}
     </Section>
   );

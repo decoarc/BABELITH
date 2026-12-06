@@ -17,9 +17,17 @@ uv run babelith ui                    # abre o navegador já autenticado
 uv run babelith ui --no-browser       # só imprime a URL de entrada
 uv run babelith ui --port 8800        # outra porta (padrão: ui.port = 8765)
 uv run babelith ui --install-shortcut # cria o atalho BABELITH na Área de Trabalho e no Menu Iniciar
+uv run babelith desktop               # abre uma janela desktop (WebView2 no Windows)
+uv run babelith desktop --install-shortcut # cria o atalho BABELITH Desktop
 ```
 
 O atalho roda `uv run --project <repo> babelith ui` num console minimizado. **Fechar esse console encerra o servidor e o worker.** O worker termina a tarefa em andamento quando dá (até `ui.worker_stop_timeout_s`, 120 s); depois disso, é encerrado.
+
+O atalho desktop roda `uv run --no-sync --project <repo> babelith desktop` e abre a mesma interface em uma janela própria. Instale as dependências com `uv sync` antes de usar o atalho pela primeira vez. Se ele iniciar o servidor, fechar a janela encerra o servidor e o worker; se o servidor já estava aberto pelo atalho do navegador, a janela se conecta a ele e fechá-la não interrompe o servidor existente. No Windows, a janela usa o WebView2 Runtime.
+
+Na tela do job com avisos, a revisão vem antes das etapas e da exportação. **Exportação** lista arquivos de exportações anteriores e o botão **Abrir pasta** mostra a pasta de saída. A revisão carrega os avisos em páginas de 100; use **Carregar mais avisos** para ver os próximos. Depois de atualizar o código enquanto a UI já está aberta, feche e reabra o servidor para ativar as novas rotas da API.
+
+Na janela desktop, **Biblioteca → Buscar pasta** abre o diálogo de pastas do sistema. Em **Nova tradução**, **Buscar vídeo** abre o diálogo de arquivos; também é possível soltar um vídeo MP4, MKV, MOV, AVI ou WebM na área indicada. O aplicativo autoriza a pasta do vídeo, importa apenas esse arquivo e apresenta idioma, modo, perfil e voz antes da criação do job. A versão no navegador mantém a seleção de cursos e vídeos já importados pela Biblioteca.
 
 - Uma instância por workspace: abrir o atalho de novo só abre outra aba no servidor que já roda (`<workspace>/ui/server.json`).
 - Se a porta 8765 estiver ocupada, o servidor tenta até +20 e grava a porta escolhida em `server.json`.

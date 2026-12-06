@@ -69,9 +69,13 @@ pnpm --dir web install   # uma vez (Node + pnpm)
 pnpm --dir web build     # uma vez e após cada atualização
 uv run babelith ui       # abre o BABELITH no navegador
 uv run babelith ui --install-shortcut   # atalho na Área de Trabalho e no Menu Iniciar
+uv run babelith desktop  # abre o BABELITH em janela própria
+uv run babelith desktop --install-shortcut  # cria o atalho BABELITH Desktop
 ```
 
-A interface roda só em `127.0.0.1`, sem nada da internet. Ela tem Painel, Biblioteca (importar pastas autorizadas), Novo job e Fila (pausar, retomar, cancelar, tentar de novo, exportar). O worker sobe junto e para quando você fecha o console. Runbook: `docs/runbooks/m7-ui.md`.
+A interface roda só em `127.0.0.1`, sem nada da internet. Ela tem Painel, Biblioteca (importar pastas autorizadas), Novo job e Fila (pausar, retomar, cancelar, tentar de novo, exportar). No modo desktop, usa uma janela WebView2 no Windows; quando a janela inicia seu próprio servidor, fechá-la também encerra o worker. Runbook: `docs/runbooks/m7-ui.md`.
+
+Na tela de um job com avisos, a revisão aparece antes das etapas e da exportação. A tela mostra os arquivos já exportados mesmo depois de reabrir o BABELITH e oferece **Abrir pasta** para encontrá-los no Explorador de Arquivos. No aplicativo desktop, **Biblioteca → Buscar pasta** abre o seletor nativo; em **Nova tradução**, use **Buscar vídeo** ou arraste um vídeo do Explorador para a área indicada. O vídeo é importado individualmente e os parâmetros do job são revisados antes de criar a tradução.
 
 ## Desenvolvimento
 

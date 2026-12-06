@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { FolderX } from "lucide-react";
+import { FolderOpen, FolderX } from "lucide-react";
 import { useState } from "react";
 import { api } from "../api/client";
 import { t } from "../i18n/pt-BR";
+import { useDesktopReady } from "../lib/desktop";
 import { ErrorBox } from "./ErrorBox";
 
 export type Root = { index: number; path: string; exists: boolean };
@@ -16,7 +17,9 @@ export function RootManager({
   onSelect: (index: number | null) => void;
 }) {
   const qc = useQueryClient();
+  const desktopReady = useDesktopReady();
   const [path, setPath] = useState("");
+  const [dialogError, setDialogError] = useState<Error | null>(null);
   const roots = useQuery({ queryKey: ["import-roots"], queryFn: () => api.get<Root[]>("/import-roots") });
   const add = useMutation({
     mutationFn: (p: string) => api.post<Root[]>("/import-roots", { path: p }),
@@ -96,10 +99,29 @@ export function RootManager({
         <button type="submit" className="btn btn-secondary" disabled={!path.trim() || add.isPending}>
           {t.library.addRoot}
         </button>
+        {desktopReady && (
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={add.isPending}
+            onClick={async () => {
+              try {
+                setDialogError(null);
+                const selected = await window.pywebview?.api.choose_folder();
+                if (selected) add.mutate(selected);
+              } catch (error) {
+                setDialogError(error instanceof Error ? error : new Error(t.library.dialogFailed));
+              }
+            }}
+          >
+            <FolderOpen aria-hidden="true" className="size-4" />
+            {t.library.browseFolder}
+          </button>
+        )}
       </form>
-      {(add.error ?? remove.error) != null && (
+      {(add.error ?? remove.error ?? dialogError) != null && (
         <div className="mt-3">
-          <ErrorBox error={add.error ?? remove.error} />
+          <ErrorBox error={add.error ?? remove.error ?? dialogError} />
         </div>
       )}
     </div>

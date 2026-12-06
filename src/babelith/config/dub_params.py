@@ -39,7 +39,7 @@ class MixParams(BaseModel):
 class ExportParams(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    audio_codec: Literal["flac", "aac"] = "flac"
+    audio_codec: Literal["flac", "aac"] = "aac"
 
 
 _SECTIONS: dict[str, type[BaseModel]] = {"fit": FitParams, "mix": MixParams, "export": ExportParams}

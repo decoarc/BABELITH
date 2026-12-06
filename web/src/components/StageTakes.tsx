@@ -2,17 +2,11 @@ import { Check, X } from "lucide-react";
 import type { Stage } from "../api/types";
 import { t } from "../i18n/pt-BR";
 
-/**
- * The cue sheet's take boxes: one column per stage, each box empty, counting, ticked or struck.
- * State is in the glyph and the words, not only the colour.
- */
+/** A compact sequence of frames; icon, count and accessible word carry each state. */
 export function StageTakes({ stages }: { stages: Stage[] }) {
   return (
-    <ol
-      className="grid gap-x-1 gap-y-3"
-      style={{ gridTemplateColumns: `repeat(${stages.length}, minmax(0, 1fr))` }}
-    >
-      {stages.map((s) => {
+    <ol className="grid grid-cols-3 gap-2 sm:grid-cols-6 2xl:grid-cols-12">
+      {stages.map((s, index) => {
         const complete = s.total > 0 && s.done === s.total;
         const failed = s.failed > 0;
         const started = s.done > 0 || s.running > 0;
@@ -27,22 +21,35 @@ export function StageTakes({ stages }: { stages: Stage[] }) {
                 : t.detail.take.empty;
         const label = t.stage[s.stage] ?? s.stage;
         return (
-          <li key={s.stage} className="min-w-0" aria-label={`${label}: ${status}`} title={status}>
-            <div className="form-label truncate">{label}</div>
+          <li
+            key={s.stage}
+            className={`min-w-0 rounded-lg border px-3 py-2.5 ${
+              failed
+                ? "border-pencil/50 bg-pencil-wash"
+                : s.running > 0
+                  ? "border-ok/60 bg-ok/10"
+                  : complete
+                    ? "border-rule bg-paper"
+                    : "border-dashed border-rule-2 bg-paper"
+            }`}
+            aria-label={`${label}: ${status}`}
+            title={`${label}: ${status}`}
+          >
             <div
               aria-hidden="true"
-              className={`mt-1 flex h-9 items-center justify-center border text-sm font-semibold figures ${
+              className={`figures flex h-7 items-start justify-between gap-1 text-sm font-semibold ${
                 failed
-                  ? "border-pencil bg-pencil-wash text-pencil"
+                  ? "text-pencil"
                   : complete
-                    ? "border-ink bg-paper text-ink"
+                    ? "text-ok"
                     : s.running > 0
-                      ? "border-carbon bg-carbon-wash text-carbon"
+                      ? "text-ok"
                       : started
-                        ? "border-ink-3 text-ink"
-                        : "border-dashed border-rule-2 text-ink-3"
+                        ? "text-ink"
+                        : "text-ink-3"
               }`}
             >
+              <span className="text-xs text-ink-3">{String(index + 1).padStart(2, "0")}</span>
               {failed ? (
                 <X className="size-4" strokeWidth={2.5} />
               ) : complete ? (
@@ -51,6 +58,7 @@ export function StageTakes({ stages }: { stages: Stage[] }) {
                 `${s.done}/${s.total}`
               )}
             </div>
+            <span className="block min-h-8 text-xs leading-4 text-ink-2">{label}</span>
           </li>
         );
       })}

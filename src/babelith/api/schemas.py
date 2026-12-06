@@ -291,6 +291,11 @@ class ExportResultOut(BaseModel):
     missing_units: int
 
 
+class ExistingExportsOut(BaseModel):
+    directory: str
+    files: list[str]
+
+
 class OperationError(BaseModel):
     code: str
     message: str

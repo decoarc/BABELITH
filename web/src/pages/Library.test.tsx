@@ -33,6 +33,22 @@ describe("Library", () => {
     expect(await screen.findByText("pasta não encontrada")).toBeInTheDocument();
   });
 
+  it("authorizes a folder chosen in Explorer", async () => {
+    const chooseFolder = vi.fn(async () => "D:\\Cursos\\Pintura 明");
+    vi.stubGlobal("pywebview", { api: { choose_folder: chooseFolder, choose_video: vi.fn() } });
+    const calls = fakeApi({
+      "GET /import-roots": [],
+      "POST /import-roots": [{ index: 0, path: "D:\\Cursos\\Pintura 明", exists: true }],
+    });
+    const onSelect = vi.fn();
+    renderAt("/biblioteca", "/biblioteca", <RootManager selected={null} onSelect={onSelect} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Buscar pasta" }));
+    await waitFor(() => expect(calls).toContainEqual({
+      method: "POST", path: "/import-roots", body: { path: "D:\\Cursos\\Pintura 明" },
+    }));
+    expect(onSelect).toHaveBeenCalledWith(0);
+  });
+
   it("never builds a rel with ..", async () => {
     const calls = fakeApi({
       "GET /import-roots/0/browse": (_b: unknown, url: URL) => {

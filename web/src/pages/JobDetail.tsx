@@ -54,6 +54,7 @@ export function JobDetail() {
   const job = useQuery({ queryKey: ["job", jobId], queryFn: () => api.get<Job>(`/jobs/${jobId}`) });
   const events = useJobEvents(jobId);
   const j = job.data;
+  const showIssuesFirst = j != null && (j.issues_open > 0 || j.state === "completed_with_warnings" || j.state === "needs_review");
   return (
     <>
       <PageHeader title={j?.media_name ?? t.common.loading}>
@@ -80,12 +81,21 @@ export function JobDetail() {
           {j.last_error && (
             <ErrorBox error={new Error(`${j.last_error_code ?? ""} ${j.last_error}`.trim())} />
           )}
+          {showIssuesFirst && (
+            <div id="revisao">
+              <IssueList jobId={jobId} />
+            </div>
+          )}
           <Section title={t.detail.stages}>
             {j.stages.length ? <StageTakes stages={j.stages} /> : <p className="text-ink-2">{t.detail.noTasks}</p>}
           </Section>
           <div className="grid gap-x-12 gap-y-8 xl:grid-cols-2">
-            <IssueList jobId={jobId} />
             <ExportPanel jobId={jobId} />
+            {!showIssuesFirst && (
+              <div id="revisao">
+                <IssueList jobId={jobId} />
+              </div>
+            )}
           </div>
           <Section title={t.detail.tasks}>
             {j.tasks.length === 0 ? (

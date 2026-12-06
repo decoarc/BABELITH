@@ -42,6 +42,16 @@ describe("Queue", () => {
     expect(within(r).queryAllByRole("button")).toEqual([]);
   });
 
+  it("links a job with warnings directly to its review points", async () => {
+    fakeApi({
+      "GET /jobs": { items: [jobItem("j4", "completed_with_warnings")], next_cursor: null },
+      "GET /courses": { items: [], next_cursor: null },
+    });
+    renderAt("/fila", "/fila", <Queue />);
+    const r = await row("Aula j4 明.mp4");
+    expect(within(r).getByRole("link", { name: "Ver avisos" })).toHaveAttribute("href", "/fila/j4#revisao");
+  });
+
   it("asks before cancelling", async () => {
     const calls = base();
     renderAt("/fila", "/fila", <Queue />);

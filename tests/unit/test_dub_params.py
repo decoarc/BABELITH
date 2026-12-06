@@ -3,7 +3,7 @@ from typing import Any
 
 import pytest
 
-from babelith.config.dub_params import validate_dub_params
+from babelith.config.dub_params import export_params, validate_dub_params
 from babelith.config.settings import load_profile
 from babelith.domain.errors import BabelithError, ErrorCode
 
@@ -31,6 +31,7 @@ def _invalid(params: dict[str, dict[str, Any]]) -> None:
 
 def test_defaults_validate() -> None:
     validate_dub_params(_params())
+    assert export_params({}).audio_codec == "aac"
 
 
 def test_max_tempo_out_of_range() -> None:
@@ -55,3 +56,4 @@ def test_shipped_profiles_validate(name: str) -> None:
     for section in ("fit", "mix", "export"):
         assert section in profile.params
     validate_dub_params(profile.params)
+    assert profile.params["export"]["audio_codec"] == "aac"
