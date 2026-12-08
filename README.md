@@ -1,83 +1,116 @@
 # BABELITH
 
-Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandarim para PT-BR.
+**English** · [Português (Brasil)](README.pt-BR.md)
 
-- Especificação: `docs/SPEC.md`
-- Estado atual: `docs/STATUS.md`
-- Plano em execução: `docs/superpowers/plans/2026-12-04-m7a-ui-base.md`
+**Subtitle and dub entire video courses into Brazilian Portuguese, fully offline, on your own GPU.**
 
-## Instalação
+BABELITH takes lessons recorded in English or Mandarin and turns them into Portuguese (PT-BR) subtitles and a Portuguese voice track. Everything runs locally: no paid APIs, no cloud, no byte of your media leaves the machine. Your original files are never modified.
+
+It is built for long material: a course of many multi-hour videos can sit in the queue for days, survive a reboot, and resume only what is left.
+
+> **Status: alpha.** The pipeline and the desktop UI work end to end and are covered by about 860 tests, but the full real-GPU acceptance runs (3-hour course, offline) are still pending. Expect rough edges. See [`docs/STATUS.md`](docs/STATUS.md).
+
+## What it does
+
+```
+video (EN / ZH) ─► transcription ─► contextual translation ─► speech adaptation ─► TTS ─► fit & mix ─► MKV
+                   faster-whisper    Hy-MT2 + glossary          local LLM            OmniVoice
+```
+
+- **Subtitles:** original and PT-BR subtitles, exported as SRT and VTT.
+- **Dubbing:** a PT-BR voice track, each line fitted to the timing of the original line and loudness-normalized, with the same length as the source.
+- **MKV export:** copied video, original audio, the PT-BR dub as the default track, and the subtitles. The result is verified after it is written.
+- **Selective editing:** fix one line of the dub and only that line is synthesized again.
+- **Honest review:** problems become issues; blockers stop the export until they are fixed or accepted with a reason.
+- **Durable batches:** work is split into checkpointed tasks, one GPU engine runs at a time, and a killed process resumes without redoing finished work.
+- **Desktop UI:** a local web interface (or its own window on Windows) to import courses, create jobs, watch the queue, review issues and export. It serves only on `127.0.0.1` and loads nothing from the internet.
+
+## Requirements
+
+- Windows 11 with an NVIDIA GPU. Development and benchmarks use an RTX 4070 laptop GPU. A `fake` profile runs the whole pipeline without a GPU, for testing.
+- [uv](https://docs.astral.sh/uv/) (it manages Python 3.12).
+- FFmpeg and FFprobe on `PATH`.
+- Node.js and pnpm, to build the UI.
+- The repository and the workspace outside synced folders (OneDrive, Dropbox, Google Drive).
+
+The workspace defaults to `%LOCALAPPDATA%\BABELITH`. Use `--workspace PATH` or `BABELITH_WORKSPACE` to change it.
+
+## Install
 
 ```bash
 uv sync
 uv run babelith doctor
 ```
 
-Requisitos:
+The core installs no AI libraries and downloads no weights. Each engine has its own isolated runtime in `runtimes/<name>`, and model weights are provisioned into the workspace explicitly (see the runbooks in [`docs/runbooks/`](docs/runbooks)).
 
-- FFmpeg/FFprobe no PATH;
-- o Python 3.12 gerenciado pelo `uv`;
-- repositório e workspace fora de pastas sincronizadas (OneDrive, Dropbox, Google Drive).
-
-O workspace padrão é `%LOCALAPPDATA%\BABELITH`. Para usar outro, passe `--workspace PATH` ou defina `BABELITH_WORKSPACE`.
-
-O core não instala bibliotecas de IA nem baixa pesos. Cada engine tem seu runtime isolado em `runtimes/<nome>`.
-
-## Fluxo (M3: legendas original e PT-BR)
+## Use it from the desktop
 
 ```bash
-uv run babelith import "D:\Cursos\Pintura" --recursive
+pnpm --dir web install   # once
+pnpm --dir web build     # once, and after each update
+uv run babelith desktop  # opens BABELITH in its own window
+uv run babelith desktop --install-shortcut   # desktop and Start menu shortcut
+uv run babelith ui       # or open it in the browser instead
+```
+
+In the app: **Library → Browse folder** imports a course, **New translation** takes a single video (browse or drag it in), the **Queue** pauses, resumes, cancels, retries and exports, and a job's page shows the review before the export and the exported files with **Open folder**.
+
+## Use it from the terminal
+
+Subtitles only:
+
+```bash
+uv run babelith import "D:\Courses\Painting" --recursive
 uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode subtitles --profile balanced
-uv run babelith worker run --until-idle        # GPU: rode no seu terminal
-uv run babelith jobs status <job-id>
-uv run babelith jobs issues <job-id>
-uv run babelith export <job-id>                # SRT + VTT, original e PT-BR
-```
-
-Perfis:
-
-- `balanced`: faster-whisper large-v3 e Hy-MT2 7B (nf4);
-- `fast`: large-v3-turbo e Hy-MT2 1.8B;
-- `fake`: testes sem GPU.
-
-Os pesos precisam estar provisionados no workspace. O glossário vem do perfil; `--glossary ID` escolhe outro e `--glossary none` desativa.
-
-Operação e issues: `docs/runbooks/m2-asr.md` (transcrição) e `docs/runbooks/m3-legendas.md` (tradução e legendas).
-
-## Fluxo (M4–M5: dublagem PT-BR e MKV)
-
-```bash
-uv run babelith voices add minha-voz --audio ref.wav --text "<transcrição>" --consent "minha voz"
-uv run babelith voices calibrate minha-voz      # GPU: rode no seu terminal
-uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode full --voice minha-voz
 uv run babelith worker run --until-idle
-uv run babelith dub show <job-id>
-uv run babelith dub edit <job-id> <fala> --text "..."   # só essa fala é sintetizada de novo
-uv run babelith jobs issues <job-id>          # blockers impedem o export
-uv run babelith jobs accept <job-id> <issue> --reason "..."   # aceita uma exceção
-uv run babelith export <job-id>                # MKV verificado + legendas + manifesto
+uv run babelith jobs status <job-id>
+uv run babelith export <job-id>        # SRT + VTT, original and PT-BR
 ```
 
-No modo `full` o export gera um MKV com o vídeo copiado, o áudio original, a dublagem PT-BR (faixa padrão) e as legendas; no modo `audio`, a faixa dublada em FLAC. Nada é sobrescrito e a mídia original nunca é alterada.
-
-A adaptação usa um LLM local (llama.cpp) e o TTS padrão é o OmniVoice. Os pesos do OmniVoice são CC-BY-NC: uso pessoal apenas. A voz do professor nunca é extraída; a referência é sempre uma gravação autorizada. Runbooks: `docs/runbooks/m4-dublagem.md` (adaptação e TTS) e `docs/runbooks/m5-export.md` (encaixe, mixagem e export).
-
-## Interface
+Full dub, with a voice you are authorized to use:
 
 ```bash
-pnpm --dir web install   # uma vez (Node + pnpm)
-pnpm --dir web build     # uma vez e após cada atualização
-uv run babelith ui       # abre o BABELITH no navegador
-uv run babelith ui --install-shortcut   # atalho na Área de Trabalho e no Menu Iniciar
-uv run babelith desktop  # abre o BABELITH em janela própria
-uv run babelith desktop --install-shortcut  # cria o atalho BABELITH Desktop
+uv run babelith voices add my-voice --audio ref.wav --text "<transcript>" --consent "my own voice"
+uv run babelith voices calibrate my-voice
+uv run babelith jobs create --media <id> --source zh-CN --target pt-BR --mode full --voice my-voice
+uv run babelith worker run --until-idle
+uv run babelith dub edit <job-id> <line> --text "..."   # resynthesizes only that line
+uv run babelith jobs issues <job-id>
+uv run babelith export <job-id>        # verified MKV + subtitles + manifest
 ```
 
-A interface roda só em `127.0.0.1`, sem nada da internet. Ela tem Painel, Biblioteca (importar pastas autorizadas), Novo job e Fila (pausar, retomar, cancelar, tentar de novo, exportar). No modo desktop, usa uma janela WebView2 no Windows; quando a janela inicia seu próprio servidor, fechá-la também encerra o worker. Runbook: `docs/runbooks/m7-ui.md`.
+Profiles: `balanced` (faster-whisper large-v3, Hy-MT2 7B nf4), `fast` (large-v3-turbo, Hy-MT2 1.8B) and `fake` (no GPU).
 
-Na tela de um job com avisos, a revisão aparece antes das etapas e da exportação. A tela mostra os arquivos já exportados mesmo depois de reabrir o BABELITH e oferece **Abrir pasta** para encontrá-los no Explorador de Arquivos. No aplicativo desktop, **Biblioteca → Buscar pasta** abre o seletor nativo; em **Nova tradução**, use **Buscar vídeo** ou arraste um vídeo do Explorador para a área indicada. O vídeo é importado individualmente e os parâmetros do job são revisados antes de criar a tradução.
+## Voices and consent
 
-## Desenvolvimento
+BABELITH never extracts or clones the speaker of the video. The dub uses a reference recording you provide, and adding it requires a consent note, which is stored with the voice. Only process media you have the right to use, and only use voices you are authorized to use.
+
+## Models and licenses
+
+BABELITH's code is licensed under [Apache-2.0](LICENSE). Model weights and tools are **not** part of this repository: you provision them, and each keeps its own license.
+
+| Component | Role | License |
+|---|---|---|
+| faster-whisper, Whisper large-v3 / large-v3-turbo | transcription | MIT |
+| Hy-MT2 1.8B / 7B (Tencent) | translation | Apache-2.0 |
+| Qwen3.5 4B / 9B (GGUF) via llama.cpp | speech adaptation | Apache-2.0 (llama.cpp: MIT) |
+| **OmniVoice** (k2-fsa) | default TTS | code Apache-2.0, **weights CC-BY-NC** |
+| Qwen3-TTS 1.7B | alternative TTS | Apache-2.0 |
+| FFmpeg | audio, mux | depends on your build |
+
+The default dubbing engine, OmniVoice, has **non-commercial** weights: with the default profiles, the dub is for personal use only. Qwen3-TTS can be selected by profile instead.
+
+## Documentation
+
+- [`docs/SPEC.md`](docs/SPEC.md): the full specification (in Portuguese).
+- [`docs/adr/`](docs/adr): architecture decisions, one per milestone.
+- [`docs/benchmarks/`](docs/benchmarks): measured quality, speed and VRAM per milestone.
+- [`docs/runbooks/`](docs/runbooks): operation and troubleshooting for each stage.
+
+The project documentation is written in Portuguese; code, commits and this README are in English.
+
+## Development
 
 ```bash
 uv run pytest -m "ffmpeg or not ffmpeg"
@@ -86,3 +119,9 @@ uv run ruff format --check
 uv run pyright
 pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm --dir web build
 ```
+
+GPU and model tests are skipped by default and opt in with `BABELITH_GPU_TESTS=1`.
+
+## License
+
+[Apache License 2.0](LICENSE). See [`NOTICE`](NOTICE) for third-party model licenses.

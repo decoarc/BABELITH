@@ -1,8 +1,10 @@
 [project]
 name = "babelith"
 version = "0.0.1"
-description = "Dublagem e legendagem local de aulas (EN/ZH -> PT-BR)"
+description = "Offline subtitling and dubbing of EN/ZH video courses into Brazilian Portuguese"
 readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
     "pydantic>=2",

@@ -1,0 +1,9 @@
+BABELITH
+Copyright 2026 decoarc
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+BABELITH does not include or redistribute model weights, voices, FFmpeg or
+llama.cpp. They are provisioned separately by the user and keep their own
+licenses. In particular, the OmniVoice weights (k2-fsa/OmniVoice), used as the
+default TTS engine, are licensed CC-BY-NC: non-commercial use only.
