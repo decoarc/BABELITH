@@ -1,0 +1,22 @@
+# Changelog
+
+All notable changes to BABELITH. The project is built in milestones (`docs/SPEC.md`, §13); each one has an ADR in [`docs/adr/`](docs/adr) and measured evidence in [`docs/benchmarks/`](docs/benchmarks).
+
+"Real GPU gate pending" means the automated checks passed, but the acceptance run on real hardware (long video, GPU, network off) has not been run yet.
+
+## [0.1.0] — 2026-12-08
+
+First tagged release: subtitles, dubbing, MKV export, batch processing and a desktop UI, all local.
+
+### Added
+
+- **Desktop app** (`babelith desktop`): the UI in its own WebView2 window on Windows, with a native folder picker, drag-and-drop of a single video in **New translation**, exported files listed on the job page and **Open folder**.
+- **M7a — local UI** ([ADR 0009](docs/adr/0009-m7-local-ui.md)): `babelith ui` serves a React app on `127.0.0.1` only (FastAPI, cookie session, live events over SSE). Screens: Dashboard, Library (authorized folders, import), New job, Queue (pause, resume, cancel, retry, export) and job detail with issue review. Windows shortcut. The real end-to-end UI gate passed with the `fake` profile.
+- **M6 — batch and resilience** ([ADR 0008](docs/adr/0008-m6-batch-resilience.md)): course import from folders, priorities, pause/resume/cancel/retry, recovery after a killed worker, disk quotas, structural QA and a confirmed cache GC. Real GPU gate pending.
+- **M5 — fit, mix and MKV export** ([ADR 0007](docs/adr/0007-m5-fit-mix-export.md)): each dubbed line is fitted to its original timing, the dub track is loudness-normalized (−16 LUFS) and exported in a verified MKV with copied video, original audio, the PT-BR dub as the default track and subtitles, plus a manifest. Exceptions are accepted with `jobs accept`. Real GPU gate pending.
+- **M4 — PT-BR dubbing** ([ADR 0006](docs/adr/0006-m4-dubbing.md)): voice profiles with recorded consent and speech-rate calibration, speech adaptation by a local LLM (llama.cpp), TTS per utterance with OmniVoice by default, and selective re-synthesis of an edited line. Real GPU gate pending.
+- **M3 — contextual translation** ([ADR 0005](docs/adr/0005-m3-translation.md)): EN/ZH → PT-BR with Hy-MT2, glossaries and context; original and PT-BR subtitles exported as SRT and VTT. Real GPU gate pending.
+- **M2 — robust transcription** ([ADR 0004](docs/adr/0004-m2-asr-pipeline.md)): chunk planning, VAD, faster-whisper, merge with checkpoints and recovery, a persistent engine runtime and guards against hallucination loops. Real GPU gate pending.
+- **M1 — foundation** ([ADR 0001](docs/adr/0001-m1-layout.md), [0002](docs/adr/0002-cli-exit-codes.md), [0003](docs/adr/0003-m1-scheduler-scope.md)): Python core, CLI with stable exit codes, SQLite with migrations, media import and probe, workspace, engine protocols, a single-worker scheduler and a supervisor for isolated engine runtimes (Job Objects, watchdog).
+- **M0 — feasibility** ([report](docs/benchmarks/M0.md)): build-vs-integrate evaluation, a short ASR → translation → TTS → mux proof on real samples in both languages, and the model and license survey.
+- Apache-2.0 license ([ADR 0010](docs/adr/0010-repository-license.md)), English README, CI, issue templates and contribution guide.

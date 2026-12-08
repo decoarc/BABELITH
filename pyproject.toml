@@ -1,6 +1,6 @@
 [project]
 name = "babelith"
-version = "0.0.1"
+version = "0.1.0"
 description = "Offline subtitling and dubbing of EN/ZH video courses into Brazilian Portuguese"
 readme = "README.md"
 license = "Apache-2.0"
