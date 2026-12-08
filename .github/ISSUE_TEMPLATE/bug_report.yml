@@ -1,0 +1,58 @@
+name: Bug report
+description: Something does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please do not paste lesson text, transcripts or private file paths: logs from `babelith` are already redacted, keep them that way.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. uv run babelith import ...
+        2. uv run babelith jobs create ... --profile balanced
+        3. ...
+    validations:
+      required: true
+  - type: dropdown
+    id: surface
+    attributes:
+      label: Where
+      options:
+        - CLI
+        - Desktop app / web UI
+        - Worker / pipeline
+        - Install / doctor
+    validations:
+      required: true
+  - type: input
+    id: profile
+    attributes:
+      label: Profile and mode
+      placeholder: "balanced, full"
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `uv run babelith doctor`
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Error output or relevant log lines
+      render: text
+  - type: input
+    id: env
+    attributes:
+      label: GPU and VRAM
+      placeholder: "RTX 4070 Laptop, 8 GB"

@@ -1,5 +1,11 @@
 # BABELITH
 
+[![CI](https://github.com/decoarc/BABELITH/actions/workflows/ci.yml/badge.svg)](https://github.com/decoarc/BABELITH/actions/workflows/ci.yml)
+[![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/decoarc/BABELITH?include_prereleases)](https://github.com/decoarc/BABELITH/releases)
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)
+![Platform: Windows](https://img.shields.io/badge/platform-Windows-0078d4)
+
 **English** · [Português (Brasil)](README.pt-BR.md)
 
 **Subtitle and dub entire video courses into Brazilian Portuguese, fully offline, on your own GPU.**
@@ -121,6 +127,10 @@ pnpm --dir web typecheck && pnpm --dir web lint && pnpm --dir web test && pnpm -
 ```
 
 GPU and model tests are skipped by default and opt in with `BABELITH_GPU_TESTS=1`.
+
+## Contributing
+
+Issues and focused pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [changelog](CHANGELOG.md).
 
 ## License
 
