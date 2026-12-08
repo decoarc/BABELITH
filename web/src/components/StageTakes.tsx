@@ -2,63 +2,48 @@ import { Check, X } from "lucide-react";
 import type { Stage } from "../api/types";
 import { t } from "../i18n/pt-BR";
 
-/** A compact sequence of frames; icon, count and accessible word carry each state. */
+/** The pipeline as one strip of frames, in order; mark, count and accessible word carry each state. */
 export function StageTakes({ stages }: { stages: Stage[] }) {
   return (
-    <ol className="grid grid-cols-3 gap-2 sm:grid-cols-6 2xl:grid-cols-12">
+    <ol className="grid grid-cols-3 gap-px overflow-hidden rounded-sm border border-rule bg-rule sm:grid-cols-6 2xl:grid-cols-12">
       {stages.map((s, index) => {
         const complete = s.total > 0 && s.done === s.total;
         const failed = s.failed > 0;
-        const started = s.done > 0 || s.running > 0;
+        const running = s.running > 0;
+        const started = s.done > 0 || running;
         const status = failed
           ? t.detail.take.failed(s.failed)
           : complete
             ? t.detail.take.done
-            : s.running > 0
+            : running
               ? t.detail.take.running(s.running)
               : started
                 ? t.progress.tasks(s.done, s.total)
                 : t.detail.take.empty;
         const label = t.stage[s.stage] ?? s.stage;
+        // Marks only what is moving or wrong: running in teal, failure in coral; finished frames stay quiet.
+        const mark = failed ? "bg-pencil" : running ? "bg-ok" : "";
         return (
           <li
             key={s.stage}
-            className={`min-w-0 rounded-lg border px-3 py-2.5 ${
-              failed
-                ? "border-pencil/50 bg-pencil-wash"
-                : s.running > 0
-                  ? "border-ok/60 bg-ok/10"
-                  : complete
-                    ? "border-rule bg-paper"
-                    : "border-dashed border-rule-2 bg-paper"
-            }`}
+            className={`relative min-w-0 px-3 pt-3 pb-2.5 ${failed ? "bg-pencil-wash" : "bg-paper"}`}
             aria-label={`${label}: ${status}`}
             title={`${label}: ${status}`}
           >
-            <div
-              aria-hidden="true"
-              className={`figures flex h-7 items-start justify-between gap-1 text-sm font-semibold ${
-                failed
-                  ? "text-pencil"
-                  : complete
-                    ? "text-ok"
-                    : s.running > 0
-                      ? "text-ok"
-                      : started
-                        ? "text-ink"
-                        : "text-ink-3"
-              }`}
-            >
-              <span className="text-xs text-ink-3">{String(index + 1).padStart(2, "0")}</span>
+            {mark && <span aria-hidden="true" className={`absolute inset-x-0 top-0 h-0.5 ${mark}`} />}
+            <div aria-hidden="true" className="figures flex h-5 items-center justify-between gap-1 text-xs">
+              <span className="text-ink-3">{String(index + 1).padStart(2, "0")}</span>
               {failed ? (
-                <X className="size-4" strokeWidth={2.5} />
+                <X className="size-3.5 text-pencil" strokeWidth={2.5} />
               ) : complete ? (
-                <Check className="size-4" strokeWidth={2.5} />
-              ) : (
-                `${s.done}/${s.total}`
-              )}
+                <Check className="size-3.5 text-ok" strokeWidth={2.5} />
+              ) : started ? (
+                <span className="font-semibold text-ink">{`${s.done}/${s.total}`}</span>
+              ) : null}
             </div>
-            <span className="block min-h-8 text-xs leading-4 text-ink-2">{label}</span>
+            <span className={`mt-1 block truncate text-sm ${started || complete ? "text-ink" : "text-ink-3"}`}>
+              {label}
+            </span>
           </li>
         );
       })}

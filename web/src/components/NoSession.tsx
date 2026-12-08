@@ -6,8 +6,14 @@ export function NoSession() {
   return (
     <main className="grid min-h-screen place-items-center bg-paper px-6">
       <div className="max-w-md border-t-4 border-canary-2 pt-6">
-        <p className="form-label">{t.app.name}</p>
-        <h1 className="mt-3 flex items-start gap-3 text-2xl font-semibold text-balance text-ink">
+        <span
+          role="img"
+          aria-label={t.app.name}
+          className="flex size-7 items-center justify-center rounded-sm bg-canary text-sm font-bold text-canary-ink"
+        >
+          B
+        </span>
+        <h1 className="mt-5 flex items-start gap-3 text-2xl font-semibold text-balance text-ink">
           <KeyRound aria-hidden="true" className="mt-1 size-5 shrink-0 text-ink-2" />
           {t.session.expired}
         </h1>

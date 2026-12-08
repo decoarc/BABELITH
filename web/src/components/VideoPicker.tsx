@@ -77,17 +77,19 @@ export function VideoPicker({ onSelect }: { onSelect: (mediaId: string) => void 
   return (
     <section
       aria-label={t.newJob.dropVideo}
-      className={`relative mb-6 rounded-xl border-2 border-dashed p-6 transition-colors ${dragging ? "border-carbon bg-carbon-wash" : "border-rule-2 bg-paper-2"}`}
+      className={`relative mb-4 rounded-sm border border-dashed px-6 py-8 transition-colors ${dragging ? "border-carbon bg-carbon-wash" : "border-rule-2"}`}
       onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
       onDragLeave={() => setDragging(false)}
       onDrop={(event) => { event.preventDefault(); setDragging(false); }}
     >
       <div className="flex flex-wrap items-center gap-5">
-        <div className="flex size-12 items-center justify-center rounded-lg bg-paper text-carbon">
-          {busy ? <Upload aria-hidden="true" className="size-6" /> : <FileVideo2 aria-hidden="true" className="size-6" />}
-        </div>
+        {busy ? (
+          <Upload aria-hidden="true" className="size-6 shrink-0 text-ink-2" strokeWidth={1.75} />
+        ) : (
+          <FileVideo2 aria-hidden="true" className="size-6 shrink-0 text-ink-2" strokeWidth={1.75} />
+        )}
         <div className="min-w-0 flex-1">
-          <h2 className="text-lg font-semibold">{t.newJob.dropVideo}</h2>
+          <h2 className="text-base font-semibold">{t.newJob.dropVideo}</h2>
           <p className="mt-1 text-sm text-ink-2">{t.newJob.dropHint}</p>
           {filename && <p className="mt-2 truncate text-sm font-semibold" title={filename}>{filename}</p>}
         </div>

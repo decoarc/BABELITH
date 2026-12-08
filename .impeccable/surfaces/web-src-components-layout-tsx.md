@@ -17,7 +17,7 @@ OWN-WORLD: Midnight graphite and muted blue surfaces carry warm ivory type. Ambe
 
 STORY: The user sees what to translate next, what is running, and what needs attention; picks a video, chooses language and mode, monitors its progress, and finds the exported file. The visual change must help this sequence instead of obscuring it.
 
-FIRST VIEWPORT: A dark navigation column on the left shows all four routes and worker state. The content begins with a compact title and a two-column dashboard: an action to start a translation and the recent job state lead, while library, storage, review and diagnosis occupy a quieter supporting area. Narrow windows stack the work areas without truncating their actions.
+FIRST VIEWPORT: A dark navigation column on the left shows all four routes and worker state. The content begins with a compact title whose page header carries the amber "Nova tradução" button as the primary action, then a two-column dashboard: recent jobs lead the content, while library, storage, review and diagnosis occupy a quieter supporting area. Narrow windows stack the work areas without truncating their actions.
 
 FORM: Candidate 4 of 7, a contemporary cinemateca screening guide, seed:a828988eaacb5a8b. Signature move: the processing stages read as a sequence of film frames with a clear current position and distinct completion, running, warning and failure marks. Navigation and controls remain familiar desktop controls.
 

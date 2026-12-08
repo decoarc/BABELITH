@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { Ban, Check, ChevronLeft, Circle, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
+import { Ban, Check, ChevronLeft, ChevronRight, Circle, CircleX, LoaderCircle, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
 import { api } from "../api/client";
@@ -58,7 +58,7 @@ export function JobDetail() {
   return (
     <>
       <PageHeader title={j?.media_name ?? t.common.loading}>
-        <Link to="/fila" className="btn btn-secondary">
+        <Link to="/fila" className="btn btn-secondary btn-sm">
           <ChevronLeft aria-hidden="true" className="size-4" />
           {t.detail.back}
         </Link>
@@ -68,7 +68,7 @@ export function JobDetail() {
           <ErrorBox error={job.error} onRetry={() => void job.refetch()} />
         </div>
       ) : j ? (
-        <div className="space-y-8 px-8 py-6">
+        <div className="space-y-10 px-8 py-7">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
             <StatusBadge state={j.state} />
             <span className="text-sm text-ink-2">
@@ -97,13 +97,20 @@ export function JobDetail() {
               </div>
             )}
           </div>
+          <details className="group">
+            <summary className="flex cursor-pointer list-none items-center gap-2 border-b border-rule pb-2 text-sm font-semibold text-ink-2 hover:text-ink [&::-webkit-details-marker]:hidden">
+              <ChevronRight aria-hidden="true" className="size-4 transition-transform duration-150 group-open:rotate-90" />
+              {t.detail.technical}
+              <span className="figures font-normal text-ink-3">{t.detail.technicalCount(j.tasks.length)}</span>
+            </summary>
+            <div className="mt-5 space-y-8">
           <Section title={t.detail.tasks}>
             {j.tasks.length === 0 ? (
               <p className="text-ink-2">{t.detail.noTasks}</p>
             ) : (
               <table className="w-full border-collapse text-left text-sm">
                 <thead>
-                  <tr className="border-b border-rule-2">
+                  <tr className="border-b border-rule">
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.detail.stage}</th>
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.queue.state}</th>
                     <th className="form-label py-1.5 pr-4 font-semibold">{t.detail.unit}</th>
@@ -145,6 +152,8 @@ export function JobDetail() {
               </ol>
             )}
           </Section>
+            </div>
+          </details>
         </div>
       ) : (
         <p className="px-8 py-6 text-ink-2">{t.common.loading}</p>

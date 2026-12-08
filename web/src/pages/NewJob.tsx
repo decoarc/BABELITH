@@ -1,5 +1,5 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { ArrowUpRight, CircleCheck, CircleMinus, CircleX, FolderOpen, TriangleAlert } from "lucide-react";
+import { CircleCheck, CircleMinus, CircleX, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { api } from "../api/client";
@@ -103,18 +103,14 @@ export function NewJob() {
       <div className="max-w-4xl px-8 py-6">
         {!courseId && <VideoPicker onSelect={setPickedMediaId} />}
         {!target ? (
-          <div className="flex items-center gap-4 rounded-xl border border-rule bg-paper-2 p-5">
-            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-paper text-carbon">
-              <FolderOpen aria-hidden="true" className="size-5" />
-            </div>
-            <Link to="/biblioteca" className="flex min-w-0 flex-1 items-center justify-between gap-4 text-sm font-semibold text-ink hover:text-carbon">
-              {t.newJob.libraryAlternative}
-              <ArrowUpRight aria-hidden="true" className="size-4 shrink-0" />
+          <p className="text-sm text-ink-2">
+            {t.newJob.libraryAlternative}{" "}
+            <Link to="/biblioteca" className="font-semibold text-carbon underline-offset-4 hover:underline">
+              {t.newJob.libraryLink}
             </Link>
-          </div>
+          </p>
         ) : (
           <form
-            className="rounded-2xl border border-rule bg-paper-2 p-6"
             onSubmit={(e) => {
               e.preventDefault();
               if (canCreate) create.mutate();
@@ -127,7 +123,7 @@ export function NewJob() {
               </span>
             </p>
             {lookup != null && <ErrorBox error={lookup} />}
-            <div className="border-t border-rule-2">
+            <div className="border-t border-rule">
               <Field label={t.newJob.source} htmlFor="nj-source">
                 <select id="nj-source" className="field" value={source} onChange={(e) => setSource(e.target.value)}>
                   {SOURCES.map((s) => (

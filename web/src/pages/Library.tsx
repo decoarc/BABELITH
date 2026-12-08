@@ -51,7 +51,7 @@ export function Library() {
           ) : (
             <table className="w-full border-collapse text-left">
               <thead>
-                <tr className="border-b border-rule-2">
+                <tr className="border-b border-rule">
                   <th className="form-label py-2 pr-4 font-semibold">{t.library.title}</th>
                   <th className="form-label py-2 pr-4 text-right font-semibold">{t.library.lessons}</th>
                   <th className="form-label py-2 pr-4 text-right font-semibold">{t.library.hours}</th>
@@ -60,7 +60,7 @@ export function Library() {
               </thead>
               <tbody>
                 {shown.map((c) => (
-                  <tr key={c.id} className="border-b border-rule hover:bg-paper-2">
+                  <tr key={c.id} className="border-b border-rule hover:bg-paper-2/50">
                     <td className="max-w-96 py-2 pr-4">
                       <Link to={`/biblioteca/${c.id}`} className="block truncate font-semibold hover:text-carbon hover:underline">
                         {c.title}

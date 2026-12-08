@@ -43,7 +43,7 @@
   --text-2xl--line-height: 2rem;
 
   --radius-xs: 2px;
-  --radius-sm: 8px;
+  --radius-sm: 6px;
 
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -89,14 +89,12 @@
 }
 
 @layer components {
-  /* Printed form label: the small caps a cue sheet prints above each column. */
+  /* Field and column label: small, sentence case, one step quieter than the value it names. */
   .form-label {
-    font-size: var(--text-2xs);
-    line-height: var(--text-2xs--line-height);
-    font-weight: 600;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
-    color: var(--color-ink-2);
+    font-size: var(--text-xs);
+    line-height: var(--text-xs--line-height);
+    font-weight: 500;
+    color: var(--color-ink-3);
   }
   .figures {
     font-variant-numeric: tabular-nums;
@@ -174,6 +172,18 @@
   .field:focus-visible {
     outline-offset: 0;
     border-color: var(--color-carbon);
+  }
+  /* Inline edits inside a table row: same control, row-sized. */
+  .field-sm {
+    height: 1.875rem;
+    padding-inline: 0.5rem;
+    border-color: var(--color-rule);
+    background: transparent;
+  }
+  .btn-sm {
+    height: 1.875rem;
+    padding-inline: 0.625rem;
+    font-weight: 500;
   }
   .field[aria-invalid="true"] {
     border-color: var(--color-pencil);

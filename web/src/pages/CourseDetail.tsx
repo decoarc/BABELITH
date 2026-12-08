@@ -77,7 +77,7 @@ export function CourseDetail() {
             <table className="w-full border-collapse text-left">
               <tbody>
                 {c.rows.map((r, i) => (
-                  <tr key={r.media_id} className="border-b border-rule hover:bg-paper-2">
+                  <tr key={r.media_id} className="border-b border-rule hover:bg-paper-2/50">
                     <td className="figures w-10 py-2 pr-2 text-right text-ink-3">{i + 1}</td>
                     <td className="w-full max-w-0 py-2 pr-4">
                       <span className="block truncate font-semibold" title={r.path}>
