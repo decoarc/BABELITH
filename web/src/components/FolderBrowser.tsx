@@ -69,7 +69,7 @@ export function FolderBrowser({ rootIndex, onPick }: { rootIndex: number; onPick
             <li key={`d:${d}`} className="border-b border-rule">
               <button
                 type="button"
-                className="flex h-8 w-full items-center gap-2 px-1 text-left font-semibold hover:bg-paper-2"
+                className="flex h-8 w-full items-center gap-2 px-1 text-left font-semibold hover:bg-paper-2/50"
                 onClick={() => go(join(rel, d))}
               >
                 <Folder aria-hidden="true" className="size-4 shrink-0 text-ink-2" />

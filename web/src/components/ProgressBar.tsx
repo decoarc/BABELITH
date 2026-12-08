@@ -26,7 +26,7 @@ export function ProgressBar({ done, total }: { done: number; total: number | nul
           <div className="absolute inset-y-0 w-2/5 animate-[progress-sweep_1.6s_ease-in-out_infinite] bg-ink-3" />
         )}
       </div>
-      <span className="figures shrink-0 text-xs text-ink-2">{label}</span>
+      <span className="figures w-[7.5rem] shrink-0 text-xs text-ink-2">{label}</span>
     </div>
   );
 }

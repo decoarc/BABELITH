@@ -34,7 +34,7 @@ export function WorkerPanel() {
       <h2 id="worker-title" className="form-label sr-only text-ink-2 min-[900px]:not-sr-only">
         {t.worker.label}
       </h2>
-      <p className="mt-1.5 flex items-center gap-2 font-semibold text-ink" aria-live="polite">
+      <p className="mt-1.5 flex items-center gap-2 text-sm font-semibold text-ink" aria-live="polite">
         <Icon
           aria-hidden="true"
           className={`size-4 shrink-0 ${status === "running" ? "text-ok" : "text-ink-2"} ${busy ? "animate-spin" : ""}`}
@@ -58,7 +58,7 @@ export function WorkerPanel() {
         {status === "stopped" && (
           <button
             type="button"
-            className="btn btn-primary w-full justify-center px-0 min-[900px]:px-3"
+            className="btn btn-primary btn-sm w-full justify-center px-0 min-[900px]:px-3"
             disabled={busy}
             title={t.worker.start}
             onClick={() => action.mutate("start")}
@@ -70,7 +70,7 @@ export function WorkerPanel() {
         {(status === "running" || status === "stopping") && (
           <button
             type="button"
-            className="btn btn-danger w-full justify-center px-0 min-[900px]:px-3"
+            className="btn btn-danger btn-sm w-full justify-center px-0 min-[900px]:px-3"
             disabled={busy}
             title={t.worker.stopHint}
             onClick={() => action.mutate("stop")}

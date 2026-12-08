@@ -91,7 +91,7 @@ export function IssueList({ jobId }: { jobId: string }) {
       type="button"
       role="tab"
       aria-selected={status === value}
-      className={`h-7 px-2.5 text-sm font-semibold ${status === value ? "border-b-2 border-ink text-ink" : "text-ink-2 hover:text-ink"}`}
+      className={`h-7 px-2.5 text-sm ${status === value ? "border-b-2 border-carbon font-semibold text-ink" : "text-ink-2 hover:text-ink"}`}
       onClick={() => setStatus(value)}
     >
       {label}
@@ -119,7 +119,7 @@ export function IssueList({ jobId }: { jobId: string }) {
             const info = i.severity === "info";
             const Icon = blocker ? CircleX : info ? Info : TriangleAlert;
             return (
-              <li key={i.id} className={`border-b border-rule py-2.5 last:border-b-0 ${i.status === "open" ? "-mx-2 bg-pink/50 px-2" : ""}`}>
+              <li key={i.id} className={`-mx-2 border-b border-rule px-2 py-2.5 last:border-b-0 ${i.status === "open" && !info ? "bg-pink/50" : ""}`}>
                 <div className="flex items-start gap-2.5">
                   <Icon
                     aria-hidden="true"
@@ -130,8 +130,8 @@ export function IssueList({ jobId }: { jobId: string }) {
                     <p className="font-semibold">
                       {i.message}
                     </p>
-                    <p className="figures text-xs text-ink-2">
-                      {[t.issues.severity[i.severity] ?? i.severity, i.code, i.unit_key,
+                    <p className="figures text-xs text-ink-2" title={[i.code, i.unit_key].filter(Boolean).join(" · ")}>
+                      {[t.issues.severity[i.severity] ?? i.severity,
                         i.start_ms != null ? `${clock(i.start_ms)}–${clock(i.end_ms)}` : null]
                         .filter(Boolean)
                         .join(" · ")}
@@ -140,7 +140,7 @@ export function IssueList({ jobId }: { jobId: string }) {
                     {accepting === i.id && <AcceptForm jobId={jobId} issue={i} onDone={() => setAccepting(null)} />}
                   </div>
                   {i.status === "open" && accepting !== i.id && (
-                    <button type="button" className="btn btn-secondary" onClick={() => setAccepting(i.id)}>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setAccepting(i.id)}>
                       {t.issues.accept}
                     </button>
                   )}

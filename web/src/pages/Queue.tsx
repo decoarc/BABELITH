@@ -38,7 +38,7 @@ function PriorityField({ job }: { job: JobItem }) {
       aria-label={`${t.queue.priority}: ${job.media_name}`}
       aria-invalid={!valid}
       title={t.queue.priorityHint}
-      className="field figures w-16 text-right"
+      className="field field-sm figures w-14 text-right"
       onChange={(e) => setValue(e.target.value)}
       onBlur={commit}
       onKeyDown={(e) => e.key === "Enter" && commit()}
@@ -63,12 +63,12 @@ function RowActions({ job, onError }: { job: JobItem; onError: (e: unknown) => v
     return (
       <div className="flex items-center justify-end gap-2" role="group" aria-label={t.queue.cancelQuestion}>
         <span className="text-xs text-ink-2">{t.queue.cancelQuestion}</span>
-        <button type="button" className="btn btn-secondary" onClick={() => setConfirming(false)}>
+        <button type="button" className="btn btn-secondary btn-sm" onClick={() => setConfirming(false)}>
           {t.queue.keep}
         </button>
         <button
           type="button"
-          className="btn btn-danger"
+          className="btn btn-danger btn-sm"
           disabled={act.isPending}
           onClick={() => act.mutate("cancel")}
         >
@@ -80,14 +80,14 @@ function RowActions({ job, onError }: { job: JobItem; onError: (e: unknown) => v
   // Only what this job allows right now: dead buttons on every finished line are noise.
   const button = (a: JobAction, label: string) =>
     canDo(a, job.state) && (
-      <button type="button" className="btn btn-secondary" disabled={act.isPending} onClick={() => act.mutate(a)}>
+      <button type="button" className="btn btn-secondary btn-sm" disabled={act.isPending} onClick={() => act.mutate(a)}>
         {label}
       </button>
     );
   return (
     <div className="flex items-center justify-end gap-2">
       {(job.state === "completed_with_warnings" || job.state === "needs_review") && (
-        <Link to={`/fila/${job.id}#revisao`} className="btn btn-secondary text-warn">
+        <Link to={`/fila/${job.id}#revisao`} className="btn btn-secondary btn-sm text-warn">
           {t.queue.viewWarnings}
         </Link>
       )}
@@ -97,7 +97,7 @@ function RowActions({ job, onError }: { job: JobItem; onError: (e: unknown) => v
       {canDo("cancel", job.state) && (
         <>
           <span className="w-3" aria-hidden="true" />
-          <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>
+          <button type="button" className="btn btn-danger btn-sm" onClick={() => setConfirming(true)}>
             {t.queue.cancel}
           </button>
         </>
@@ -135,8 +135,8 @@ export function Queue() {
     <>
       <PageHeader title={t.nav.queue} />
       <div className="px-8 py-6">
-        <div className="rounded-2xl border border-rule bg-paper-2 p-5">
-        <div role="group" aria-label={t.queue.filters} className="mb-4 flex flex-wrap items-end gap-4 border-b border-rule pb-5">
+        <div>
+        <div role="group" aria-label={t.queue.filters} className="mb-5 flex flex-wrap items-end gap-4">
           <label className="flex flex-col gap-1">
             <span className="form-label">{t.queue.state}</span>
             <select className="field min-w-44" value={state} onChange={(e) => set("state", e.target.value)}>
@@ -169,14 +169,14 @@ export function Queue() {
           <ErrorBox error={jobs.error} onRetry={() => void jobs.refetch()} />
         ) : (
           <div className="overflow-x-auto">
-        <table className="w-full min-w-[44rem] border-collapse text-left">
+        <table className="w-full border-collapse text-left">
             <thead>
-              <tr className="border-b border-rule-2">
+              <tr className="border-b border-rule">
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.media}</th>
                 <th className="form-label hidden py-2 pr-4 font-semibold xl:table-cell">{t.queue.mode}</th>
                 <th className="form-label py-2 pr-4 font-semibold">{t.queue.state}</th>
-                <th className="form-label py-2 pr-4 text-right font-semibold">{t.queue.priority}</th>
-                <th className="form-label w-56 min-w-52 py-2 pr-4 font-semibold">{t.queue.progress}</th>
+                <th className="form-label hidden py-2 pr-4 text-right font-semibold lg:table-cell">{t.queue.priority}</th>
+                <th className="form-label w-40 min-w-32 py-2 pr-4 font-semibold">{t.queue.progress}</th>
                 <th className="form-label py-2 text-right font-semibold">{t.queue.actions}</th>
               </tr>
             </thead>
@@ -184,7 +184,7 @@ export function Queue() {
               {rows.map((j) => (
                 <tr
                   key={j.id}
-                  className={`border-b border-rule align-middle ${j.state === "needs_review" ? "bg-pink/50" : "hover:bg-paper-2"}`}
+                  className={`border-b border-rule align-middle ${j.state === "needs_review" ? "bg-pink/50" : "hover:bg-paper-2/50"}`}
                 >
                   <td className="max-w-80 py-2.5 pr-4">
                     <Link
@@ -203,7 +203,7 @@ export function Queue() {
                   <td className="py-2.5 pr-4">
                     <StatusBadge state={j.state} />
                   </td>
-                  <td className="py-2.5 pr-4 text-right">
+                  <td className="hidden py-2.5 pr-4 text-right lg:table-cell">
                     <PriorityField key={`${j.id}:${j.priority}`} job={j} />
                   </td>
                   <td className="py-2.5 pr-4">

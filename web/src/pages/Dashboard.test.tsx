@@ -41,11 +41,12 @@ describe("Dashboard", () => {
     expect(screen.queryByText("ffmpeg 7")).toBeNull();
   });
 
-  it("opens the latest video directly from the panel", async () => {
+  it("opens a recent video directly from the panel", async () => {
     api({});
     renderAt("/", "/", <Dashboard />);
-    const recent = await screen.findByRole("link", { name: /Aula recent.*Abrir trabalho/i });
+    const recent = await screen.findByRole("link", { name: /Aula recent/ });
     expect(recent).toHaveAttribute("href", "/fila/recent");
+    expect(screen.getByRole("link", { name: "Nova tradução" })).toHaveAttribute("href", "/novo");
   });
 
   it("says the queue waits for a stopped worker and offers to start it", async () => {
