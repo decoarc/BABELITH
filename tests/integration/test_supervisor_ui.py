@@ -85,6 +85,18 @@ def test_child_crash_becomes_stopped_with_exit_code(sup: WorkerSupervisor) -> No
     _wait(_running(sup))
 
 
+def _has_engine_child(pid: int) -> bool:
+    """Whether the worker tree runs the fake engine; a short-lived child (ffmpeg) may exit
+    between listing and reading its command line, which is not an error here."""
+    for child in psutil.Process(pid).children(recursive=True):
+        try:
+            if "fake_engine" in " ".join(child.cmdline()):
+                return True
+        except (psutil.Error, ProcessLookupError):
+            continue
+    return False
+
+
 @pytest.mark.ffmpeg
 def test_kills_after_timeout(ws: Workspace, tmp_path: Path, video_with_audio: Path) -> None:
     env = _env(_profiles(tmp_path, {"delay_ms": 60_000}))
@@ -98,9 +110,7 @@ def test_kills_after_timeout(ws: Workspace, tmp_path: Path, video_with_audio: Pa
     s = WorkerSupervisor(ws, worker_command(ws.root), env, stop_timeout_s=2)
     try:
         s.start()
-        _wait(lambda: any("fake_engine" in " ".join(c.cmdline())
-                          for c in psutil.Process(s.info().pid or 0).children(recursive=True)),
-              60)  # fmt: skip
+        _wait(lambda: _has_engine_child(s.info().pid or 0), 60)
         root = psutil.Process(s.info().pid or 0)
         tree = [root, *root.children(recursive=True)]
         t0 = time.monotonic()
