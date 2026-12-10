@@ -4,6 +4,19 @@ All notable changes to BABELITH. The project is built in milestones (`docs/SPEC.
 
 "Real GPU gate pending" means the automated checks passed, but the acceptance run on real hardware (long video, GPU, network off) has not been run yet.
 
+## [Unreleased]
+
+### Changed
+
+- **Desktop UI**: flatter, quieter layout. Sections drop their cards, the dashboard leads with recent jobs, stage progress is one strip and technical details fold away on the job page.
+
+### Fixed
+
+- **Scheduler**: an engine batch now runs at least one task before yielding to another batch. With a very short occupancy limit, or the coarse Windows clock, two batches could hand the turn back and forth without either making progress, and the order of work depended on timing.
+- **M5 gate**: the loudness check finds the dub stream by its title instead of assuming it is the second audio stream. Since the dub became the first (default) audio stream, the gate had been measuring the original audio and failing a correctly normalized export.
+- **M7a UI gate**: the end-to-end spec uses the current label of the stop button (**Parar processamento**).
+- **CLI**: output is written as UTF-8 when Python picked a legacy code page (output piped or redirected on Windows, Git Bash), so course and file names in Chinese no longer raise `UnicodeEncodeError`.
+
 ## [0.1.0] — 2026-12-08
 
 First tagged release: subtitles, dubbing, MKV export, batch processing and a desktop UI, all local.
