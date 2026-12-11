@@ -346,18 +346,22 @@ class Worker:
         runtime: EngineRuntime | None = None
         occupancy_s = self.ctx.settings.execution.stage_max_occupancy_minutes * 60
         deadline = time.monotonic() + occupancy_s
+        ran = False
         try:
             while True:
                 ready = self._ready_for(key)
                 if not ready or self._stop_requested():  # stop only between tasks
                     break
-                if time.monotonic() >= deadline:
+                # a batch runs at least one task before it may yield: otherwise two batches
+                # can hand the turn back and forth without either making progress
+                if ran and time.monotonic() >= deadline:
                     # yield only if another batch is waiting; otherwise keep the model loaded
                     if any(self._key_of(*tj) != key for tj in self._ready()):
                         self._yield_from = key  # the next pick must be another batch
                         break
                     deadline = time.monotonic() + occupancy_s
                 runtime = self._run_task(ready[0][0].id, desc, runtime)
+                ran = True
         finally:
             if runtime is not None:
                 self._stop_runtime(runtime)

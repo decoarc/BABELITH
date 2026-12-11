@@ -5,7 +5,12 @@ from pathlib import Path
 import typer
 
 from babelith import __version__
-from babelith.cli.common import EXIT_DEPENDENCY, REPO_ROOT, workspace_option
+from babelith.cli.common import (
+    EXIT_DEPENDENCY,
+    REPO_ROOT,
+    ensure_utf8_output,
+    workspace_option,
+)
 from babelith.cli.import_cmd import import_command
 from babelith.doctor.models import CheckStatus
 from babelith.doctor.run import render_text, run_doctor
@@ -22,6 +27,7 @@ def main(
     ),
 ) -> None:
     """BABELITH: dublagem e legendagem local de aulas."""
+    ensure_utf8_output()
     ctx.obj = {"workspace": workspace}
 
 

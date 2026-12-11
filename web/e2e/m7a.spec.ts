@@ -67,6 +67,6 @@ test("M7a gate: import, create, watch, pause, export, stop", async ({ page }) =>
   // 7. stop the worker from the UI
   await page.goto(new URL("/fila", BOOTSTRAP).toString());
   await expect(rows.nth(1).getByText(/^Concluído/)).toBeVisible({ timeout: 240_000 });
-  await rail.getByRole("button", { name: "Parar worker" }).click();
+  await rail.getByRole("button", { name: "Parar processamento" }).click();
   await expect(rail.getByText("Parado", { exact: true })).toBeVisible({ timeout: 150_000 });
 });
