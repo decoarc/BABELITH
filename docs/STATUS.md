@@ -1,7 +1,9 @@
 # STATUS
 
-**Data:** 2026-12-04
-**Milestone:** M7a — UI base (branch `m7a-ui-base`)
+**Data:** 2026-12-11
+**Milestone:** M7a mergeado (PR #7). Próximo: M7b — Editor, Configurações, Exportações.
+
+**Depois do M7a:** licença Apache-2.0 e README em inglês (PR #8), CI e templates (PR #9), release `v0.1.0` (2026-12-08), UI mais enxuta (PR #10), correções do scheduler, da saída UTF-8 da CLI e dos gates e2e do M5/M7a (PR #11).
 
 **Gate do M7a:** o e2e real pela UI passou (3/3 execuções, perfil `fake`, `docs/benchmarks/M7a.md`). Faltam a verificação manual do atalho e a da escala do Windows, que ficam `NOT_RUN` até o usuário conferir.
 
@@ -70,8 +72,7 @@
 1. Usuário: rodar `scripts\m6\gate_run.ps1` num curso real (≥ 3 h, rede desligada) e colar o relatório em `docs/benchmarks/M6.md`.
 2. Usuário (pendente): gates reais do M5, M4, M3 e M2.
 3. Usuário: conferir o atalho e a escala do Windows (checklist em `docs/benchmarks/M7a.md`).
-4. Revisão e merge do branch `m7a-ui-base`.
-5. M7b (Editor, Configurações, Exportações). Só começa com a aprovação do usuário.
+4. M7b (Editor, Configurações, Exportações). Só começa com a aprovação do usuário.
 
 ## Histórico
 
