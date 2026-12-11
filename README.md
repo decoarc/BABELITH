@@ -31,6 +31,18 @@ video (EN / ZH) ─► transcription ─► contextual translation ─► speech
 - **Durable batches:** work is split into checkpointed tasks, one GPU engine runs at a time, and a killed process resumes without redoing finished work.
 - **Desktop UI:** a local web interface (or its own window on Windows) to import courses, create jobs, watch the queue, review issues and export. It serves only on `127.0.0.1` and loads nothing from the internet.
 
+## Screenshots
+
+The queue, dubbing a three-lesson course (the UI is in Brazilian Portuguese):
+
+![Queue with three lessons being dubbed](docs/images/queue.png)
+
+| A finished job: review points, the twelve stages and the export | Importing a course from an authorized folder |
+|---|---|
+| ![Job detail](docs/images/job-detail.png) | ![Library import](docs/images/library-import.png) |
+
+These were captured with the `fake` profile on generated test videos.
+
 ## Requirements
 
 - Windows 11 with an NVIDIA GPU. Development and benchmarks use an RTX 4070 laptop GPU. A `fake` profile runs the whole pipeline without a GPU, for testing.
@@ -42,6 +54,16 @@ video (EN / ZH) ─► transcription ─► contextual translation ─► speech
 The workspace defaults to `%LOCALAPPDATA%\BABELITH`. Use `--workspace PATH` or `BABELITH_WORKSPACE` to change it.
 
 ## Install
+
+From a clone of the repository, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -InstallMissing -Engines faster_whisper,hy_mt2,omnivoice
+```
+
+It checks the prerequisites (installing the missing ones with `winget` when you pass `-InstallMissing`), installs the core, builds the UI, installs the engine runtimes you name (`all` for every one), runs `babelith doctor` and creates the desktop shortcut (`-NoShortcut` to skip it). Without `-Engines` only the `fake` profile works.
+
+Or step by step:
 
 ```bash
 uv sync

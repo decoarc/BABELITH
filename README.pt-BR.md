@@ -8,7 +8,27 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 - Estado atual: `docs/STATUS.md`
 - Plano em execução: `docs/superpowers/plans/2026-12-04-m7a-ui-base.md`
 
+## Capturas de tela
+
+![Fila com três aulas sendo dubladas](docs/images/queue.png)
+
+| Job concluído: pontos de revisão, as doze etapas e a exportação | Importação de um curso a partir de uma pasta autorizada |
+|---|---|
+| ![Detalhe do job](docs/images/job-detail.png) | ![Importação na Biblioteca](docs/images/library-import.png) |
+
+Capturadas com o perfil `fake` sobre vídeos de teste gerados.
+
 ## Instalação
+
+Num clone do repositório, no PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -InstallMissing -Engines faster_whisper,hy_mt2,omnivoice
+```
+
+O script confere os pré-requisitos (instala os que faltam com `winget` quando recebe `-InstallMissing`), instala o core, compila a interface, instala os runtimes de engine pedidos (`all` para todos), roda o `babelith doctor` e cria o atalho do desktop (`-NoShortcut` para pular). Sem `-Engines`, só o perfil `fake` funciona. Ele não baixa pesos de modelo.
+
+Ou passo a passo:
 
 ```bash
 uv sync

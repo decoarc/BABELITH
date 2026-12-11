@@ -6,6 +6,10 @@ All notable changes to BABELITH. The project is built in milestones (`docs/SPEC.
 
 ## [Unreleased]
 
+### Added
+
+- `scripts/install.ps1`: one-step install on Windows. Checks and optionally installs the prerequisites with `winget`, installs the core, builds the UI, installs the chosen engine runtimes, runs `babelith doctor` and creates the desktop shortcut. It downloads no model weights.
+
 ### Changed
 
 - **Desktop UI**: flatter, quieter layout. Sections drop their cards, the dashboard leads with recent jobs, stage progress is one strip and technical details fold away on the job page.
