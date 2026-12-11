@@ -8,6 +8,16 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 - Estado atual: `docs/STATUS.md`
 - Plano em execução: `docs/superpowers/plans/2026-12-04-m7a-ui-base.md`
 
+## Capturas de tela
+
+![Fila com três aulas sendo dubladas](docs/images/queue.png)
+
+| Job concluído: pontos de revisão, as doze etapas e a exportação | Importação de um curso a partir de uma pasta autorizada |
+|---|---|
+| ![Detalhe do job](docs/images/job-detail.png) | ![Importação na Biblioteca](docs/images/library-import.png) |
+
+Capturadas com o perfil `fake` sobre vídeos de teste gerados.
+
 ## Instalação
 
 ```bash
