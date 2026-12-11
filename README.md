@@ -43,6 +43,16 @@ The workspace defaults to `%LOCALAPPDATA%\BABELITH`. Use `--workspace PATH` or `
 
 ## Install
 
+From a clone of the repository, in PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -InstallMissing -Engines faster_whisper,hy_mt2,omnivoice
+```
+
+It checks the prerequisites (installing the missing ones with `winget` when you pass `-InstallMissing`), installs the core, builds the UI, installs the engine runtimes you name (`all` for every one), runs `babelith doctor` and creates the desktop shortcut (`-NoShortcut` to skip it). Without `-Engines` only the `fake` profile works.
+
+Or step by step:
+
 ```bash
 uv sync
 uv run babelith doctor

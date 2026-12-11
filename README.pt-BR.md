@@ -10,6 +10,16 @@ Pipeline local (sem APIs pagas) para legendar e dublar aulas em inglês e mandar
 
 ## Instalação
 
+Num clone do repositório, no PowerShell:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\install.ps1 -InstallMissing -Engines faster_whisper,hy_mt2,omnivoice
+```
+
+O script confere os pré-requisitos (instala os que faltam com `winget` quando recebe `-InstallMissing`), instala o core, compila a interface, instala os runtimes de engine pedidos (`all` para todos), roda o `babelith doctor` e cria o atalho do desktop (`-NoShortcut` para pular). Sem `-Engines`, só o perfil `fake` funciona. Ele não baixa pesos de modelo.
+
+Ou passo a passo:
+
 ```bash
 uv sync
 uv run babelith doctor
