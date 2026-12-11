@@ -2,13 +2,16 @@
 
 import json
 import shutil
+import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 import yaml
 from sqlalchemy import select
 
+from babelith.application import worker as worker_module
 from babelith.application.context import AppContext, open_context
 from babelith.application.expansion import sync_transcript_issues
 from babelith.application.importing import import_media
@@ -318,9 +321,24 @@ def test_poison_task_fails_without_crashing_the_worker(tmp_path: Path, audio_9mi
     assert job_state(ctx, other) == "completed"
 
 
-def test_occupancy_yield_runs_the_other_batch_first(tmp_path: Path, audio_9min: Path) -> None:
+def test_occupancy_yield_runs_the_other_batch_first(
+    tmp_path: Path, audio_9min: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A worker-only clock that moves 1 s per reading: every occupancy deadline has passed
+    # by the next check, whatever the OS timer resolution. A batch that yields before
+    # running anything would ping-pong forever; the reading cap turns that into a failure.
+    readings = 0
+
+    def monotonic() -> float:
+        nonlocal readings
+        readings += 1
+        assert readings < 10_000, "batches yielded to each other without progress"
+        return float(readings)
+
+    fake_time = SimpleNamespace(monotonic=monotonic, perf_counter=time.perf_counter)
+    monkeypatch.setattr(worker_module, "time", fake_time)
     ctx = make_ctx(tmp_path, {"delay_ms": 300})
-    ctx.settings.execution.stage_max_occupancy_minutes = 1e-6
+    ctx.settings.execution.stage_max_occupancy_minutes = 1 / 120  # 0.5 s
     a = create(ctx, audio_9min, profile="fake")
     copy = tmp_path / "cópia.mkv"
     shutil.copy(audio_9min, copy)

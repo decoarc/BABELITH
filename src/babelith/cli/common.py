@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import io
+import sys
 from pathlib import Path
 from typing import NoReturn
 
@@ -20,6 +22,18 @@ EXIT_CONFLICT = 5
 
 _INVALID = {ErrorCode.INVALID_INPUT, ErrorCode.UNSUPPORTED_LANGUAGE, ErrorCode.NO_AUDIO_STREAM}
 _DEPENDENCY = {ErrorCode.MODEL_NOT_INSTALLED, ErrorCode.ENGINE_INCOMPATIBLE}
+
+
+def ensure_utf8_output() -> None:
+    """Write stdout/stderr as UTF-8 when Python picked a legacy code page.
+
+    On Windows a redirected or piped stream (Git Bash, a log file) defaults to the ANSI
+    code page, and printing a course or file name in CJK raises UnicodeEncodeError.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        encoding = (getattr(stream, "encoding", None) or "").lower().replace("-", "")
+        if isinstance(stream, io.TextIOWrapper) and encoding != "utf8":
+            stream.reconfigure(encoding="utf-8")
 
 
 def exit_for(err: BabelithError) -> int:

@@ -25,6 +25,7 @@ from babelith.application.exports import task_output
 from babelith.application.issues import list_issues
 from babelith.application.jobs import get_job, job_tasks
 from babelith.audio.loudness import measure_loudness
+from babelith.export.mux import DUB_TITLE
 from babelith.export.verify import raw_streams, stream_duration_ms, video_packet_hash
 from babelith.infrastructure.db.models import JobEvent, MediaAsset, Task, TaskAttempt
 from babelith.infrastructure.workspace import Workspace
@@ -130,11 +131,11 @@ def _percentile(values: Sequence[float], q: float) -> float | None:
     return round(s[min(len(s) - 1, math.ceil(q * len(s)) - 1)], 3)
 
 
-def _dub_loudness(mkv: Path, workdir: Path) -> tuple[float, float]:
-    """Loudness of the MKV's second audio stream (the dub), copied out losslessly first."""
+def _dub_loudness(mkv: Path, audio_pos: int, workdir: Path) -> tuple[float, float]:
+    """Loudness of the MKV's dub stream (``audio_pos``-th audio), copied out losslessly first."""
     out = workdir / "dub.mka"
     args = ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error", "-n", "-i", str(mkv),
-            "-map", "0:a:1", "-c", "copy", str(out)]  # fmt: skip
+            "-map", f"0:a:{audio_pos}", "-c", "copy", str(out)]  # fmt: skip
     proc = subprocess.run(args, capture_output=True, stdin=subprocess.DEVNULL, check=False)
     if proc.returncode != 0:
         raise FFmpegError("ffmpeg", proc.returncode, proc.stderr.decode("utf-8", "replace"))
@@ -174,11 +175,14 @@ def collect(
                    for s in raw_streams(p.raw)]  # fmt: skip
         hashes = {"mkv": video_packet_hash(mkv), "source": video_packet_hash(src)}
         audio = [s for s in raw_streams(p.raw) if s.get("codec_type") == "audio"]
-        if len(audio) == 2:
-            a, b = stream_duration_ms(audio[0]), stream_duration_ms(audio[1])
+        titles = [_d(s.get("tags")).get("title") for s in audio]
+        if len(audio) == 2 and DUB_TITLE in titles:
+            # found by title, not position: the dub is the default (first) audio stream
+            dub = titles.index(DUB_TITLE)
+            a, b = stream_duration_ms(audio[1 - dub]), stream_duration_ms(audio[dub])
             delta = None if a is None or b is None else b - a
             with tempfile.TemporaryDirectory() as tmp:
-                loud["output_i"], loud["output_tp"] = _dub_loudness(mkv, Path(tmp))
+                loud["output_i"], loud["output_tp"] = _dub_loudness(mkv, dub, Path(tmp))
 
     overlap_units: list[str] = []
     tempos: list[float] = []
