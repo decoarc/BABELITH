@@ -35,6 +35,10 @@ from babelith.llm.server import LlamaServer, LlamaServerError, default_exe, free
 
 Failure = rt_protocol.EngineFailure
 ENGINE_ID = "llama_adapt"
+# Answer cap: a healthy answer takes ~45 tokens per utterance. Without a cap a runaway model
+# (thinking left on, repetition) fills the whole context, ~3 min per call, before failing.
+ANSWER_TOKENS_PER_UNIT = 160
+MIN_ANSWER_TOKENS = 512
 
 
 def _write(out: Path, data: dict[str, Any]) -> None:
@@ -61,18 +65,22 @@ def adapt_batch(
     ]  # fmt: skip
     seed = int(params.get("seed", 0)) + int(payload.get("attempt", 0))
     t0 = time.perf_counter()
-    raw = client.chat(
+    answer = client.complete(
         build_adaptation_messages(items, version=version),
         temperature=float(params.get("temperature", 0.2)), seed=seed, json_mode=True,
         extra={"chat_template_kwargs": {"enable_thinking": False}},
+        max_tokens=max(MIN_ANSWER_TOKENS, ANSWER_TOKENS_PER_UNIT * len(items)),
     )  # fmt: skip
     infer_s = time.perf_counter() - t0
     units: list[dict[str, str]] = []
     error: str | None = None
-    try:
-        units = [{"id": i, "dub_text": t} for i, t in parse_adaptation_items(raw)]
-    except StructureError as e:
-        error = str(e).split(":")[0]  # the reason only: never the model's (lesson) text
+    if answer.finish_reason == "length":
+        error = "TRUNCATED"  # a cut answer is never trusted, even when it happens to parse
+    else:
+        try:
+            units = [{"id": i, "dub_text": t} for i, t in parse_adaptation_items(answer.content)]
+        except StructureError as e:
+            error = str(e).split(":")[0]  # the reason only: never the model's (lesson) text
     result: dict[str, Any] = {
         "schema_version": 1, "engine_id": ENGINE_ID, "model_id": client.model,
         "model_revision": model_revision, "prompt_hash": prompt_hash(version), "load_s": 0.0,

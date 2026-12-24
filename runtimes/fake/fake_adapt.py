@@ -7,7 +7,8 @@ glossary terms are never dropped. Per-unit injections, lists of unit ids:
 
 - ``drop_number_on``: digits removed;  ``drop_negation_on``: negations removed;
 - ``empty_on``: empty text;  ``shift_ids_on``: answered under another id;
-- ``bad_json_on``: the whole batch answers with a structure error.
+- ``bad_json_on``: the whole batch answers with a structure error;
+- ``truncated_on``: the whole batch is cut by the answer cap (``structure_error: TRUNCATED``).
 
 ``fail_attempts: n`` limits the injections to attempts ``0..n-1`` (default: every attempt).
 The process-level behaviours of ``FakeASR`` (crash_on, delay_ms, fail_load, ...) apply too.
@@ -51,7 +52,9 @@ class FakeAdapt(FakeASR):
         units: list[dict[str, Any]] = []
         error: str | None = None
         ids = [u["id"] for u in payload["units"]]
-        if any(self._hit("bad_json_on", i, inject) for i in ids):
+        if any(self._hit("truncated_on", i, inject) for i in ids):
+            error = "TRUNCATED"
+        elif any(self._hit("bad_json_on", i, inject) for i in ids):
             error = "resposta não é JSON (simulada)"
         else:
             for u in payload["units"]:

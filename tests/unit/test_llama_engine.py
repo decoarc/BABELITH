@@ -33,10 +33,11 @@ def _payload(tmp: Path, attempt: int = 0) -> dict[str, Any]:
     }  # fmt: skip
 
 
-def _client(answer: str, seen: list[dict[str, Any]]) -> LocalLLMClient:
+def _client(answer: str, seen: list[dict[str, Any]], finish: str = "stop") -> LocalLLMClient:
     def handler(req: httpx.Request) -> httpx.Response:
         seen.append(json.loads(req.content))
-        return httpx.Response(200, json={"choices": [{"message": {"content": answer}}]})
+        choice = {"message": {"content": answer}, "finish_reason": finish}
+        return httpx.Response(200, json={"choices": [choice]})
 
     return LocalLLMClient("http://127.0.0.1:9", "m", transport=httpx.MockTransport(handler))
 
@@ -85,3 +86,19 @@ def test_load_finds_gguf_without_starting_the_server(mod: Any, tmp_path: Path) -
     assert eng.gguf == tmp_path / "m.gguf"
     with pytest.raises(mod.rt_protocol.EngineFailure):
         mod.LlamaAdaptEngine().load({"model_path": str(tmp_path / "vazio"), "exe": str(exe)})
+
+
+def test_answer_is_capped_by_batch_size(mod: Any, tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+    one = _payload(tmp_path)
+    many = {**one, "units": [{**one["units"][0], "id": f"u{i}"} for i in range(40)]}
+    mod.adapt_batch(_client('{"items":[]}', seen), one, "r")
+    mod.adapt_batch(_client('{"items":[]}', seen), many, "r")
+    assert seen[0]["max_tokens"] == mod.MIN_ANSWER_TOKENS
+    assert seen[1]["max_tokens"] == 40 * mod.ANSWER_TOKENS_PER_UNIT
+
+
+def test_answer_cut_by_the_cap_is_truncated_not_parsed(mod: Any, tmp_path: Path) -> None:
+    answer = '{"items":[{"id":"u1","dub_text":"Veja."}]}'  # parseable, but the model was cut off
+    result = mod.adapt_batch(_client(answer, [], finish="length"), _payload(tmp_path), "r")
+    assert result["units"] == [] and result["structure_error"] == "TRUNCATED"

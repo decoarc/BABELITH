@@ -9,7 +9,7 @@
 
 **Pendências dos milestones anteriores (terminal do usuário):**
 - gate real do M6 (curso ≥ 3 h, GPU, offline) e a suíte completa;
-- gate real do M5 e conferência do MKV num player;
+- gate real do M5: amostra EN passou em 2026-12-24 (`docs/benchmarks/M5.md`); faltam a amostra ZH e a conferência do MKV num player;
 - gate real do M4: calibração da voz, planilha e comparação cega;
 - gate real do M3 e revisão da planilha;
 - smoke de GPU e gate de 3 h do M2.
