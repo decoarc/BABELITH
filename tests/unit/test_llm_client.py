@@ -69,3 +69,29 @@ def test_chat_merges_extra_body():
         extra={"chat_template_kwargs": {"enable_thinking": False}},
     )
     assert seen["chat_template_kwargs"] == {"enable_thinking": False}
+
+
+def test_complete_sends_max_tokens_and_returns_finish_reason():
+    seen: dict[str, object] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(req.content))
+        choice = {"message": {"content": '{"it'}, "finish_reason": "length"}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    c = LocalLLMClient("http://127.0.0.1:8080", "m", transport=httpx.MockTransport(handler))
+    res = c.complete([{"role": "user", "content": "x"}], max_tokens=64)
+    assert seen["max_tokens"] == 64
+    assert res.content == '{"it' and res.finish_reason == "length"
+
+
+def test_chat_omits_max_tokens_by_default():
+    seen: dict[str, object] = {}
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen.update(json.loads(req.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": "ok"}}]})
+
+    c = LocalLLMClient("http://127.0.0.1:8080", "m", transport=httpx.MockTransport(handler))
+    assert c.chat([{"role": "user", "content": "x"}]) == "ok"
+    assert "max_tokens" not in seen

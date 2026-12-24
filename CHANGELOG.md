@@ -19,6 +19,7 @@ All notable changes to BABELITH. The project is built in milestones (`docs/SPEC.
 - **Scheduler**: an engine batch now runs at least one task before yielding to another batch. With a very short occupancy limit, or the coarse Windows clock, two batches could hand the turn back and forth without either making progress, and the order of work depended on timing.
 - **M5 gate**: the loudness check finds the dub stream by its title instead of assuming it is the second audio stream. Since the dub became the first (default) audio stream, the gate had been measuring the original audio and failing a correctly normalized export.
 - **M7a UI gate**: the end-to-end spec uses the current label of the stop button (**Parar processamento**).
+- **Speech adaptation**: each LLM answer is capped at 160 tokens per utterance (at least 512). A runaway model used to fill the whole 8192-token context, about 3 minutes per call, before the batch failed. An answer cut by the cap is reported as `ADAPTATION_FAILED (TRUNCATED)` instead of a generic `STRUCTURE` error.
 - **CLI**: output is written as UTF-8 when Python picked a legacy code page (output piped or redirected on Windows, Git Bash), so course and file names in Chinese no longer raise `UnicodeEncodeError`.
 
 ## [0.1.0] — 2026-12-08

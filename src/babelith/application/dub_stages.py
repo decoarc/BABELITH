@@ -239,10 +239,11 @@ def run_adapt(ctx: st.StageContext) -> st.StageOutcome:
         got, _missing = validate_ids([u.id for u in pending],
                                      [(a.id, a.dub_text) for a in result.units])  # fmt: skip
         retry: list[Utterance] = []
+        missing = "TRUNCATED" if result.structure_error == "TRUNCATED" else "STRUCTURE"
         for u in pending:
             attempts[u.id] += 1
             text = got.get(u.id)
-            v = AdaptVerdict(False, ["STRUCTURE"]) if text is None else verdict(u, text)
+            v = AdaptVerdict(False, [missing]) if text is None else verdict(u, text)
             if v.ok and text is not None:
                 units[u.id] = _dub_unit(u, dub_text=text, estimated_ms=estimate_ms(text, rate),
                                         adaptation_status="adapted", attempts=attempts[u.id],

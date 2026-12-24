@@ -176,6 +176,21 @@ def test_retry_then_ok_and_persistent_failure(tmp_path: Path, audio_1min: Path) 
     assert ("ADAPTATION_FAILED", "warning") in issue_codes(ctx2, job2)
 
 
+def test_truncated_answer_is_reported_as_truncated(tmp_path: Path, audio_1min: Path) -> None:
+    ctx = make_ctx(tmp_path, adapt={"truncated_on": ["sen_00001"]})
+    set_params(ctx, "utterances", safety_margin=0.001)
+    set_params(ctx, "adapt", tolerance=1e9)
+    job_id = create(ctx, audio_1min)
+    Worker(ctx, poll_s=0.1).run(until_idle=True)
+    u1 = next(u for u in dub_units(ctx, job_id) if u.id == "sen_00001")
+    assert u1.adaptation_status == "failed_validation" and u1.reasons == ["TRUNCATED"]
+    from babelith.application.issues import list_issues
+
+    with ctx.session() as s:
+        msgs = [i.message for i in list_issues(s, job_id) if i.code == "ADAPTATION_FAILED"]
+    assert any("TRUNCATED" in m for m in msgs) and not any("STRUCTURE" in m for m in msgs)
+
+
 def test_no_adaptation_is_disabled_without_llm(tmp_path: Path, audio_1min: Path) -> None:
     ctx = make_ctx(tmp_path)
     set_params(ctx, "utterances", safety_margin=0.001)
