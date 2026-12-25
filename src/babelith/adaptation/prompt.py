@@ -8,8 +8,11 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from babelith.adaptation.speech import count_syllables_pt
+
 PROMPT_VERSION = "adaptation_v1"  # M0 scripts
 ADAPT_PROMPT_V2 = "adaptation_v2"  # M4 (ADR 0006)
+ADAPT_PROMPT_V3 = "adaptation_v3"  # one utterance per call, word target (ADR 0006 amendment)
 PROMPTS_DIR = Path(__file__).resolve().parents[3] / "config" / "prompts"
 PROMPT_PATH = PROMPTS_DIR / f"{PROMPT_VERSION}.md"
 _V1_FIELDS = ("id", "source_text", "translated_text", "target_syllables", "glossary_terms")
@@ -58,6 +61,61 @@ def build_adaptation_messages(
         {"role": "system", "content": system_prompt(version)},
         {"role": "user", "content": f"<<<DATA\n{payload}\nDATA>>>"},
     ]
+
+
+# Retry reasons in plain words for the v3 prompt (codes: babelith.dub.adapt_validate).
+_V3_REASONS = {
+    "OVER_BUDGET": "ficou longa demais, encurte mais",
+    "NUMBERS": "os números mudaram, mantenha-os iguais",
+    "NEGATION": "uma negação se perdeu",
+    "GLOSSARY": "um termo obrigatório se perdeu",
+    "NEW_TERM": "entrou um termo que não estava na fala",
+    "EMPTY": "a resposta veio vazia",
+    "WRONG_LANGUAGE": "a resposta não estava em português",
+}
+
+
+def target_words(item: AdaptationItem) -> int:
+    """The syllable target as a word count: small models count words, not syllables."""
+    words = len(item.translated_text.split())
+    syllables = count_syllables_pt(item.translated_text)
+    if not syllables:
+        return max(1, words)
+    return max(1, min(words, words * item.target_syllables // syllables))
+
+
+def build_single_messages(
+    item: AdaptationItem, version: str = ADAPT_PROMPT_V3
+) -> list[dict[str, str]]:
+    """One utterance, one user message. The template's fields are filled by plain replacement,
+    so braces in the lesson text are never interpreted."""
+    glossary = (
+        " Termos que devem aparecer exatamente como estão: "
+        + "; ".join(item.glossary_terms) + "."
+        if item.glossary_terms else ""
+    )  # fmt: skip
+    hints = [_V3_REASONS[r] for r in item.reasons if r in _V3_REASONS]
+    retry = f" Na tentativa anterior, {'; '.join(hints)}." if hints else ""
+    fields = {
+        "{target_words}": str(target_words(item)),
+        "{current_words}": str(len(item.translated_text.split())),
+        "{glossary}": glossary,
+        "{retry}": retry,
+    }
+    head, tail = system_prompt(version).split("{text}", 1)
+    for key, value in fields.items():
+        head = head.replace(key, value)
+    return [{"role": "user", "content": (head + item.translated_text + tail).strip()}]
+
+
+def parse_single_answer(text: str) -> str:
+    """The rewritten utterance: thinking, code fences and wrapping quotes removed."""
+    t = _strip_fence(_THINK.sub("", text)).strip()
+    if len(t) >= 2 and t[0] == t[-1] and t[0] in "\"'“”":
+        t = t[1:-1].strip()
+    if len(t) >= 2 and t[0] == "“" and t[-1] == "”":
+        t = t[1:-1].strip()
+    return t
 
 
 def parse_adaptation_items(text: str) -> list[tuple[str, str]]:
