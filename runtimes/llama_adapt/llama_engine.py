@@ -24,10 +24,13 @@ rt_protocol.isolate_channel()
 
 from babelith.adaptation.prompt import (  # noqa: E402
     ADAPT_PROMPT_V2,
+    ADAPT_PROMPT_V3,
     AdaptationItem,
     StructureError,
     build_adaptation_messages,
+    build_single_messages,
     parse_adaptation_items,
+    parse_single_answer,
     prompt_hash,
 )
 from babelith.llm.client import LocalLLMClient  # noqa: E402
@@ -50,7 +53,11 @@ def _write(out: Path, data: dict[str, Any]) -> None:
 def adapt_batch(
     client: LocalLLMClient, payload: dict[str, Any], model_revision: str
 ) -> dict[str, Any]:
-    """One chat call for the batch; returns the ``AdaptBatchResult`` dict (also written)."""
+    """Adapts the batch; returns the ``AdaptBatchResult`` dict (also written).
+
+    ``adaptation_v2``: one JSON call for the whole batch. ``adaptation_v3``: one plain-text call
+    per utterance (a batch made the 9B model echo the translation; ADR 0006 amendment).
+    """
     params: dict[str, Any] = dict(payload.get("params") or {})
     version = str(params.get("prompt") or ADAPT_PROMPT_V2)
     items = [
@@ -64,27 +71,44 @@ def adapt_batch(
         for u in payload["units"]
     ]  # fmt: skip
     seed = int(params.get("seed", 0)) + int(payload.get("attempt", 0))
+    temperature = float(params.get("temperature", 0.2))
+    no_think = {"chat_template_kwargs": {"enable_thinking": False}}
     t0 = time.perf_counter()
-    answer = client.complete(
-        build_adaptation_messages(items, version=version),
-        temperature=float(params.get("temperature", 0.2)), seed=seed, json_mode=True,
-        extra={"chat_template_kwargs": {"enable_thinking": False}},
-        max_tokens=max(MIN_ANSWER_TOKENS, ANSWER_TOKENS_PER_UNIT * len(items)),
-    )  # fmt: skip
-    infer_s = time.perf_counter() - t0
     units: list[dict[str, str]] = []
     error: str | None = None
-    if answer.finish_reason == "length":
-        error = "TRUNCATED"  # a cut answer is never trusted, even when it happens to parse
+    calls = 0
+    if version == ADAPT_PROMPT_V3:
+        for item in items:
+            answer = client.complete(
+                build_single_messages(item, version=version), temperature=temperature,
+                seed=seed, extra=no_think, max_tokens=MIN_ANSWER_TOKENS,
+            )  # fmt: skip
+            calls += 1
+            if answer.finish_reason == "length":
+                error = "TRUNCATED"  # that utterance gets no answer; the others are kept
+                continue
+            units.append({"id": item.id, "dub_text": parse_single_answer(answer.content)})
     else:
-        try:
-            units = [{"id": i, "dub_text": t} for i, t in parse_adaptation_items(answer.content)]
-        except StructureError as e:
-            error = str(e).split(":")[0]  # the reason only: never the model's (lesson) text
+        answer = client.complete(
+            build_adaptation_messages(items, version=version), temperature=temperature,
+            seed=seed, json_mode=True, extra=no_think,
+            max_tokens=max(MIN_ANSWER_TOKENS, ANSWER_TOKENS_PER_UNIT * len(items)),
+        )  # fmt: skip
+        calls = 1
+        if answer.finish_reason == "length":
+            error = "TRUNCATED"  # a cut answer is never trusted, even when it happens to parse
+        else:
+            try:
+                units = [
+                    {"id": i, "dub_text": t} for i, t in parse_adaptation_items(answer.content)
+                ]
+            except StructureError as e:
+                error = str(e).split(":")[0]  # the reason only: never the model's (lesson) text
+    infer_s = time.perf_counter() - t0
     result: dict[str, Any] = {
         "schema_version": 1, "engine_id": ENGINE_ID, "model_id": client.model,
         "model_revision": model_revision, "prompt_hash": prompt_hash(version), "load_s": 0.0,
-        "infer_s": round(infer_s, 3), "units": units, "structure_error": error, "calls": 1,
+        "infer_s": round(infer_s, 3), "units": units, "structure_error": error, "calls": calls,
     }  # fmt: skip
     _write(Path(payload["output_path"]), result)
     return result

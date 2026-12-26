@@ -12,6 +12,7 @@ All notable changes to BABELITH. The project is built in milestones (`docs/SPEC.
 
 ### Changed
 
+- **Speech adaptation** uses the new `adaptation_v3` prompt in every profile: one short plain-text call per utterance that does not fit, with the target given in words. With the batch prompt `adaptation_v2`, Qwen3.5-9B copied the translation back for 11 of the 12 utterances that needed shortening in the M5 gate; with `adaptation_v3`, 15 of the 17 utterances that needed shortening fit and the sped-up speech warnings dropped from 8 to 2 (ADR 0006 amendment, `docs/benchmarks/M5.md`).
 - **Desktop UI**: flatter, quieter layout. Sections drop their cards, the dashboard leads with recent jobs, stage progress is one strip and technical details fold away on the job page.
 
 ### Fixed

@@ -69,3 +69,16 @@
    - mix;
    - MKV;
    - outliers de pitch e energia.
+
+## Emendas (gate real do M5, 2026-12-24)
+
+- **§3, prompt `adaptation_v3`.** Os perfis `balanced`, `fast` e `fake` passam a usar o prompt `adaptation_v3` (`config/prompts/adaptation_v3.md`). O runtime `llama_adapt` faz **uma chamada por utterance**, com uma única mensagem curta e resposta em texto puro, e o alvo vai em **palavras**: `floor(palavras × target_syllables ÷ sílabas da tradução)`. O contrato core ↔ runtime não muda: o core continua mandando o lote inteiro, com `target_syllables`, e a validação, os retries (com os motivos em palavras) e o orçamento seguem iguais. `calls` passa a contar as chamadas reais. O `adaptation_v2` continua selecionável por perfil.
+  - **Por quê.** No gate EN com a voz calibrada (4,67 síl/s), as 12 falas que precisavam encolher de 9 % a 42 % falharam todas com `OVER_BUDGET`. Medido nas mesmas falas, com o Qwen3.5-9B Q4_K_M (`docs/benchmarks/M5.md`):
+    - **lote com o `adaptation_v2`:** 11 das 12 respostas eram cópia exata da tradução. Tirar a cláusula de escape, afrouxar a regra das instruções, desligar o modo JSON ou somar um alvo em palavras não mudou nada (0/12);
+    - **o mesmo prompt, uma fala por chamada:** 3/12;
+    - **prompt curto, uma fala, alvo em sílabas:** 6/12;
+    - **prompt curto, uma fala, alvo em palavras:** 9/12.
+
+    Em nenhuma variante houve violação de números, negações ou idioma.
+  - **Custo.** Uma chamada de poucos segundos por fala que não cabe. As que cabem continuam em passthrough, sem LLM.
+- **§3, teto de resposta.** Cada chamada tem `max_tokens`: 512 no `v3`; `max(512, 160 × itens)` no `v2`. Uma resposta cortada (`finish_reason = length`) nunca é aproveitada, e a fala falha com o motivo `TRUNCATED`. Sem o teto, um modelo descontrolado (o thinking do Qwen3.5 ligado, em 2026-12-05) enchia os 8192 tokens de contexto, cerca de 3 min por chamada, e todas as falas caíam em `STRUCTURE`.

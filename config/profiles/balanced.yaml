@@ -51,7 +51,7 @@ params:
     units_per_task: 40
   adapt:
     model: qwen3.5-9b-q4km
-    prompt: adaptation_v2
+    prompt: adaptation_v3
     temperature: 0.2
     seed: 1234
     max_retries: 2

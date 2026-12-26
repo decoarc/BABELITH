@@ -102,3 +102,35 @@ def test_answer_cut_by_the_cap_is_truncated_not_parsed(mod: Any, tmp_path: Path)
     answer = '{"items":[{"id":"u1","dub_text":"Veja."}]}'  # parseable, but the model was cut off
     result = mod.adapt_batch(_client(answer, [], finish="length"), _payload(tmp_path), "r")
     assert result["units"] == [] and result["structure_error"] == "TRUNCATED"
+
+
+def _v3(tmp: Path, n: int) -> dict[str, Any]:
+    p = _payload(tmp)
+    p["params"] = {**p["params"], "prompt": "adaptation_v3"}
+    p["units"] = [{**p["units"][0], "id": f"u{i}"} for i in range(n)]
+    return p
+
+
+def test_v3_makes_one_plain_call_per_utterance(mod: Any, tmp_path: Path) -> None:
+    seen: list[dict[str, Any]] = []
+    result = mod.adapt_batch(_client(" Veja antes. ", seen), _v3(tmp_path, 3), "r")
+    assert len(seen) == 3 and result["calls"] == 3
+    assert all("response_format" not in b and len(b["messages"]) == 1 for b in seen)
+    assert all(b["max_tokens"] == mod.MIN_ANSWER_TOKENS for b in seen)
+    assert all(b["chat_template_kwargs"] == {"enable_thinking": False} for b in seen)
+    assert result["units"] == [{"id": f"u{i}", "dub_text": "Veja antes."} for i in range(3)]
+    assert result["structure_error"] is None
+
+
+def test_v3_cut_answer_drops_only_that_utterance(mod: Any, tmp_path: Path) -> None:
+    answers = iter([("Veja.", "stop"), ("Veja antes de", "length"), ("Olhe.", "stop")])
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        text, finish = next(answers)
+        choice = {"message": {"content": text}, "finish_reason": finish}
+        return httpx.Response(200, json={"choices": [choice]})
+
+    client = LocalLLMClient("http://127.0.0.1:9", "m", transport=httpx.MockTransport(handler))
+    result = mod.adapt_batch(client, _v3(tmp_path, 3), "r")
+    assert [u["id"] for u in result["units"]] == ["u0", "u2"]
+    assert result["structure_error"] == "TRUNCATED"

@@ -1,6 +1,7 @@
 """Deterministic validation of an adapted dub text (spec §5.5.1, ADR 0006 §3).
 
-Reason codes are sent back to the LLM on retry (config/prompts/adaptation_v2.md):
+Reason codes are sent back to the LLM on retry (config/prompts/adaptation_v2.md; the v3 prompt
+words them in plain language):
 NUMBERS, NEGATION, GLOSSARY, NEW_TERM, EMPTY, WRONG_LANGUAGE, OVER_BUDGET.
 """
 
